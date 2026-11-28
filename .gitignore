@@ -83,3 +83,7 @@ play_evals/
 
 # Reusable example configuration (not credentials)
 !big2/llm_evals/example_config.json
+
+# Bot training outputs (final models are copied to models/)
+big2-bot/target/
+experiments/runs/

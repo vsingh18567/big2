@@ -1,0 +1,26 @@
+[package]
+name = "big2-bot"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "big2_bot"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+
+[dependencies]
+big2-rust = { path = "../big2-rust" }
+pyo3 = { version = "0.28.3", optional = true, features = ["extension-module"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "abort"
+
+[profile.dev]
+opt-level = 2
