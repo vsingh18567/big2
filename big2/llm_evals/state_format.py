@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import torch
+import numpy as np
 
-from big2.training.big2_v2.metadata import MoveMetadata, MoveMetadataTable
-from big2.training.big2_v2.model import OBS_FREE_LEAD
+from big2.benchmarks.metadata import MoveMetadata, MoveMetadataTable
+
+OBS_FREE_LEAD = 128
 
 OBS_OWN_HAND_START = 0
 OBS_OWN_HAND_END = 52
@@ -99,12 +100,12 @@ def format_public_action(player: int, move_id: int, metadata: MoveMetadataTable)
 
 
 def legal_options(
-    candidate_ids_row: torch.Tensor,
-    candidate_mask_row: torch.Tensor,
+    candidate_ids_row: np.ndarray,
+    candidate_mask_row: np.ndarray,
     metadata: MoveMetadataTable,
 ) -> list[MoveOption]:
     options: list[MoveOption] = []
-    valid_slots = torch.nonzero(candidate_mask_row, as_tuple=False).flatten().tolist()
+    valid_slots = np.flatnonzero(candidate_mask_row).tolist()
     for choice_id, slot in enumerate(valid_slots, start=1):
         move_id = int(candidate_ids_row[int(slot)].item())
         options.append(format_move_option(choice_id, move_id, metadata))
@@ -114,7 +115,7 @@ def legal_options(
 def build_prompt(
     *,
     seat: int,
-    obs_row: torch.Tensor,
+    obs_row: np.ndarray,
     options: list[MoveOption],
     history: list[PublicAction],
     recent_history_limit: int,
@@ -136,10 +137,7 @@ def build_prompt(
         f"Mode: {'lead' if _flag(obs_row, OBS_FREE_LEAD) else 'respond'}",
         f"First turn: {'yes; play must include 3D' if _flag(obs_row, OBS_FIRST_TURN) else 'no'}",
         f"Current trick: {current_trick}",
-        "Played cards: "
-        + " | ".join(
-            f"P{player}: {_format_cards(played_by_player[player])}" for player in range(4)
-        ),
+        "Played cards: " + " | ".join(f"P{player}: {_format_cards(played_by_player[player])}" for player in range(4)),
     ]
     lines.append("Recent actions:")
     if recent:
@@ -165,7 +163,8 @@ def system_prompt() -> str:
             "First play must include 3D.",
             "Legal moves are already filtered. On response, pass or beat the current trick; on lead, set the trick.",
             "Five-card order: Straight < Flush < FullHouse < FourOfKind < StraightFlush.",
-            "Choose a listed choice_id. Prefer going out, shedding more cards, and the lowest adequate winning move; conserve 2s/bombs unless needed to win, keep control, or stop a low-card opponent.",
+            "Choose a listed choice_id. Prefer going out, shedding more cards, and the lowest adequate winning move; "
+            "conserve 2s/bombs unless needed to win, keep control, or stop a low-card opponent.",
             'Return JSON only: {"choice_id": number}.',
         ]
     )
@@ -174,7 +173,7 @@ def system_prompt() -> str:
 def public_state_for_log(
     *,
     seat: int,
-    obs_row: torch.Tensor,
+    obs_row: np.ndarray,
     options: list[MoveOption],
     history: list[PublicAction],
     recent_history_limit: int,
@@ -197,26 +196,21 @@ def public_state_for_log(
     }
 
 
-def _hand_from_obs(obs_row: torch.Tensor) -> list[str]:
+def _hand_from_obs(obs_row: np.ndarray) -> list[str]:
     return [
-        card_name(card)
-        for card in range(OBS_OWN_HAND_START, OBS_OWN_HAND_END)
-        if float(obs_row[card].item()) > 0.5
+        card_name(card) for card in range(OBS_OWN_HAND_START, OBS_OWN_HAND_END) if float(obs_row[card].item()) > 0.5
     ]
 
 
-def _relative_counts_by_absolute_seat(seat: int, obs_row: torch.Tensor) -> dict[int, int]:
+def _relative_counts_by_absolute_seat(seat: int, obs_row: np.ndarray) -> dict[int, int]:
     return {
         (seat + relative) % 4: int(round(float(obs_row[OBS_CARDS_REMAINING_START + relative].item()) * 13.0))
         for relative in range(4)
     }
 
 
-def _relative_passed_by_absolute_seat(seat: int, obs_row: torch.Tensor) -> dict[int, bool]:
-    return {
-        (seat + relative) % 4: _flag(obs_row, OBS_PASSED_START + relative)
-        for relative in range(4)
-    }
+def _relative_passed_by_absolute_seat(seat: int, obs_row: np.ndarray) -> dict[int, bool]:
+    return {(seat + relative) % 4: _flag(obs_row, OBS_PASSED_START + relative) for relative in range(4)}
 
 
 def _played_by_player(history: list[PublicAction]) -> dict[int, list[str]]:
@@ -244,13 +238,9 @@ def _format_passed(passed: dict[int, bool]) -> str:
 
 
 def _format_threats(seat: int, counts: dict[int, int]) -> str:
-    threats = [
-        f"P{player}={count}"
-        for player, count in sorted(counts.items())
-        if player != seat and count <= 2
-    ]
+    threats = [f"P{player}={count}" for player, count in sorted(counts.items()) if player != seat and count <= 2]
     return " ".join(threats) if threats else "none"
 
 
-def _flag(obs_row: torch.Tensor, index: int) -> bool:
+def _flag(obs_row: np.ndarray, index: int) -> bool:
     return float(obs_row[index].item()) > 0.5

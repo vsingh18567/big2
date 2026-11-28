@@ -75,3 +75,11 @@ htmlcov/
 *.toc
 
 .env
+
+# Local experiment outputs
+runs/
+training_checkpoints/
+play_evals/
+
+# Reusable example configuration (not credentials)
+!big2/llm_evals/example_config.json

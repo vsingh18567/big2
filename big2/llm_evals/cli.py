@@ -8,7 +8,7 @@ from big2.llm_evals.match_runner import LLMMatchRunner
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate OpenRouter LLMs against the Big2 v2 best checkpoint.")
+    parser = argparse.ArgumentParser(description="Evaluate OpenRouter LLMs against fixed Big 2 benchmark opponents.")
     parser.add_argument("--config", required=True, help="Path to LLM eval JSON config.")
     args = parser.parse_args()
 

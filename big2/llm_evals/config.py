@@ -6,10 +6,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-DEFAULT_CHECKPOINT = (
-    "runs/big2_v2/dynamic_action_winloss_table_profiles_seed2442_checkpoints/batch_000550.pt"
-)
-
 
 class LLMModelConfig(BaseModel):
     name: str = Field(..., min_length=1)
@@ -24,16 +20,14 @@ class LLMModelConfig(BaseModel):
 
 
 class LLMEvalConfig(BaseModel):
-    checkpoint: str = DEFAULT_CHECKPOINT
+    opponent: Literal["random", "greedy", "smart"] = "smart"
     games_per_model: int = Field(default=20, ge=1)
     parallelism: int = Field(default=1, ge=1)
     seed: int = 9200
-    max_candidates: int = Field(default=256, ge=1)
+    max_candidates: int = Field(default=2048, ge=1)
     output_dir: str = "runs/llm_evals"
-    device: str = "cpu"
     response_retries: int = Field(default=1, ge=0)
     recent_history_limit: int = Field(default=12, ge=0)
-    opponent_sample: bool = False
     models: list[LLMModelConfig] = Field(..., min_length=1)
 
     @field_validator("models")

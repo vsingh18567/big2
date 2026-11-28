@@ -1,15 +1,8 @@
-# Big 2 Docs
+# Big 2 documentation
 
-Start with the wiki index:
+Start with the [project goal and evaluation objective](../README.md).
 
-- [Big 2 RL Wiki](wiki/README.md)
-
-Focused docs:
-
-- [Environment State](env-state.md): Rust game-state, rules, observation, and vectorized environment concepts.
-- [Rust Environment](wiki/rust-env.md): current Rust env and batch contract.
-- [Rust Python API](wiki/rust-python-api.md): PyO3 module surface used by Python.
-- [Big2 v2 trainer](wiki/python-big2-v2.md): Python orchestration around the Rust env.
-- [Model and Rollout](wiki/model-and-rollout.md): candidate-native model, rollout collection, and PPO update.
-- [Test Runbook](wiki/test-runbook.md): validation commands from a clean checkout.
-- [Training, Evals, and Checkpoints](wiki/training-evals-checkpoints.md): starter commands and output files.
+- [Environment state](env-state.md): Rust game-state, rules, observations, and vectorized environment.
+- [Rust environment](wiki/rust-env.md): authoritative simulator contract.
+- [Rust Python API](wiki/rust-python-api.md): PyO3 interface and batch contract.
+- [Test and benchmark runbook](wiki/test-runbook.md): setup, validation, and fixed-opponent evaluation.

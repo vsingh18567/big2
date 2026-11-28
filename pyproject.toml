@@ -1,19 +1,17 @@
 [project]
 name = "big2"
 version = "0.1.0"
-description = "Big 2 Card Game Simulator"
+description = "Big 2 simulator and bot benchmarks"
 authors = []
 requires-python = ">=3.11"
 dependencies = [
     "typing-extensions>=4.9.0",
     "pytest>=8.0.0",
-    "torch>=2.0.0",
     "numpy>=1.24.0",
-    "matplotlib>=3.7.0",
-    "tqdm>=4.67.1",
+    "pydantic>=2.0",
+    "httpx>=0.27",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
-    "litellm>=1.30.0",
 ]
 
 [build-system]

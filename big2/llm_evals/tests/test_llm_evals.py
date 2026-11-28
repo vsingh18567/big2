@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import big2.llm_evals.openrouter_player as openrouter_player
+from big2.benchmarks.env_adapter import RustVecEnvAdapter
 from big2.llm_evals.config import LLMEvalConfig, load_eval_config
 from big2.llm_evals.match_runner import LLMMatchRunner, first_legal_opponent
 from big2.llm_evals.openrouter_player import LLMChoice, OpenRouterLLMClient, parse_move_response
@@ -15,7 +16,6 @@ from big2.llm_evals.state_format import (
     legal_options,
     public_state_for_log,
 )
-from big2.training.big2_v2.env_adapter import RustVecEnvAdapter
 
 
 class FakeLLMClient:
@@ -76,7 +76,7 @@ def test_seeded_seat_rotation_is_balanced_in_four_game_blocks() -> None:
 
 
 def test_prompt_is_compact_public_state_without_internal_move_metadata() -> None:
-    env = RustVecEnvAdapter(num_envs=1, seed=123, max_candidates=256, device="cpu")
+    env = RustVecEnvAdapter(num_envs=1, seed=123, max_candidates=256)
     batch = env.reset()
     seat = int(batch.current_player[0].item())
     options = legal_options(batch.candidate_ids[0], batch.candidate_mask[0], env.metadata)
@@ -100,7 +100,7 @@ def test_prompt_is_compact_public_state_without_internal_move_metadata() -> None
 
 
 def test_played_cards_are_attributed_without_hidden_opponent_hands() -> None:
-    env = RustVecEnvAdapter(num_envs=1, seed=123, max_candidates=256, device="cpu")
+    env = RustVecEnvAdapter(num_envs=1, seed=123, max_candidates=256)
     batch = env.reset()
     first_player = int(batch.current_player[0].item())
     first_move = int(batch.candidate_ids[0, 0].item())
@@ -164,7 +164,7 @@ def test_openrouter_client_posts_reasoning_and_usage_cost(monkeypatch) -> None:
     assert schema["required"] == ["choice_id"]
 
 
-def test_fake_llm_completes_one_game_against_simple_opponents(tmp_path: Path) -> None:
+def test_fake_llm_completes_one_game_against_smart_opponents(tmp_path: Path) -> None:
     config = LLMEvalConfig(
         games_per_model=1,
         seed=321,
@@ -175,8 +175,6 @@ def test_fake_llm_completes_one_game_against_simple_opponents(tmp_path: Path) ->
     runner = LLMMatchRunner(
         config=config,
         client_factory=lambda _model: FakeLLMClient(),
-        opponent_selector=first_legal_opponent,
-        policy=object(),  # Opponent selector bypasses checkpoint policy in this test.
     )
 
     results = runner.run_all()
@@ -203,7 +201,6 @@ def test_multiple_models_use_same_deals_and_seats(tmp_path: Path) -> None:
         config=config,
         client_factory=lambda _model: FakeLLMClient(),
         opponent_selector=first_legal_opponent,
-        policy=object(),  # Opponent selector bypasses checkpoint policy in this test.
     )
 
     results = runner.run_all()

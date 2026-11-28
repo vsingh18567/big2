@@ -13,4 +13,3 @@ def shuffled_balanced_seats(*, games: int, seed: int) -> list[int]:
         rng.shuffle(block)
         seats.extend(block)
     return seats[:games]
-

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,8 +11,10 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-import torch
-
+from big2.benchmarks.env_adapter import RustBatch, RustVecEnvAdapter
+from big2.benchmarks.evaluate import fixed_opponent
+from big2.benchmarks.metadata import MoveMetadataTable
+from big2.benchmarks.opponents import greedy_key, valid_slots
 from big2.llm_evals.config import LLMEvalConfig, LLMModelConfig
 from big2.llm_evals.openrouter_player import LLMChoice, LLMClient, OpenRouterLLMClient
 from big2.llm_evals.seat_rotation import shuffled_balanced_seats
@@ -23,11 +26,6 @@ from big2.llm_evals.state_format import (
     legal_options,
     public_state_for_log,
 )
-from big2.training.big2_v2.diagnose_policy import load_policy_from_checkpoint
-from big2.training.big2_v2.env_adapter import RustBatch, RustVecEnvAdapter
-from big2.training.big2_v2.metadata import MoveMetadataTable
-from big2.training.big2_v2.model import Big2V2ActorCritic
-from big2.training.big2_v2.opponents import greedy_key, valid_slots
 
 OpponentSelector = Callable[[RustBatch, int, MoveMetadataTable], int]
 ClientFactory = Callable[[LLMModelConfig], LLMClient]
@@ -83,13 +81,10 @@ class LLMMatchRunner:
         config: LLMEvalConfig,
         client_factory: ClientFactory | None = None,
         opponent_selector: OpponentSelector | None = None,
-        policy: Big2V2ActorCritic | None = None,
     ):
         self.config = config
         self.client_factory = client_factory or OpenRouterLLMClient
         self.opponent_selector = opponent_selector
-        self.policy = policy
-        self._policy_lock = Lock()
 
     def run_all(self) -> list[ModelEvalResult]:
         return [self.run_model(model_config) for model_config in self.config.models]
@@ -102,7 +97,6 @@ class LLMMatchRunner:
         if transcript_path.exists():
             transcript_path.unlink()
 
-        policy = self.policy or self._load_policy()
         schedule = shuffled_balanced_seats(games=self.config.games_per_model, seed=self.config.seed)
         parallelism = min(self.config.parallelism, len(schedule))
 
@@ -115,7 +109,6 @@ class LLMMatchRunner:
                         self._run_game,
                         model_config=model_config,
                         client=self.client_factory(model_config),
-                        policy=policy,
                         game_index=game_index,
                         game_seed=self.config.seed + game_index,
                         llm_seat=llm_seat,
@@ -139,24 +132,11 @@ class LLMMatchRunner:
         summary_path.write_text(json.dumps(_summary_json(summary), indent=2) + "\n")
         return summary
 
-    def _load_policy(self) -> Big2V2ActorCritic:
-        policy, _config = load_policy_from_checkpoint(
-            checkpoint=Path(self.config.checkpoint),
-            device=self.config.device,
-            max_candidates=self.config.max_candidates,
-            num_envs=1,
-            seed=self.config.seed,
-        )
-        policy.eval()
-        return policy
-
-    @torch.no_grad()
     def _run_game(
         self,
         *,
         model_config: LLMModelConfig,
         client: LLMClient,
-        policy: Big2V2ActorCritic,
         game_index: int,
         game_seed: int,
         llm_seat: int,
@@ -167,9 +147,9 @@ class LLMMatchRunner:
             num_envs=1,
             seed=game_seed,
             max_candidates=self.config.max_candidates,
-            device=self.config.device,
         )
         batch = env.reset()
+        select_opponent = self.opponent_selector or fixed_opponent(self.config.opponent, random.Random(game_seed))
         history: list[PublicAction] = []
         turns = 0
         invalid_responses = 0
@@ -214,13 +194,13 @@ class LLMMatchRunner:
                     transcript.write(json.dumps(decision["log"], sort_keys=True) + "\n")
                     transcript.flush()
             else:
-                move_id = self._choose_checkpoint_move(policy=policy, batch=batch, env=env)
+                move_id = select_opponent(batch, 0, env.metadata)
 
             history.append(format_public_action(current_player, move_id, env.metadata))
             batch = env.step([move_id])
             turns += 1
 
-        rewards = batch.final_rewards[0].detach().cpu().tolist()
+        rewards = batch.final_rewards[0].tolist()
         winner = int(max(range(4), key=lambda seat: rewards[seat]))
         return GameResult(
             game_index=game_index,
@@ -341,25 +321,6 @@ class LLMMatchRunner:
             "llm_latency_seconds": llm_latency_seconds,
             "log": log,
         }
-
-    @torch.no_grad()
-    def _choose_checkpoint_move(
-        self,
-        *,
-        policy: Big2V2ActorCritic,
-        batch: RustBatch,
-        env: RustVecEnvAdapter,
-    ) -> int:
-        if self.opponent_selector is not None:
-            return self.opponent_selector(batch, 0, env.metadata)
-        with self._policy_lock:
-            selection = policy.act(
-                batch.obs,
-                batch.candidate_ids,
-                batch.candidate_mask,
-                sample=self.config.opponent_sample,
-            )
-        return int(selection.move_ids[0].item())
 
 
 def _fallback_option(options: list[MoveOption], metadata: MoveMetadataTable) -> MoveOption:

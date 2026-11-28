@@ -64,5 +64,11 @@ jobs:
         uv sync --dev
         uv pip install pytest
 
-    - name: Run tests
-      run: uv run pytest big2/simulator/tests/
+    - name: Test Rust simulator
+      run: cargo test --manifest-path big2-rust/Cargo.toml
+
+    - name: Build Python binding
+      run: uv pip install -e ./big2-rust
+
+    - name: Run Python tests
+      run: uv run pytest big2

@@ -1,3 +1,3 @@
-"""Big 2 card game implementation with neural network training."""
+"""Big 2 card game implementation and opponent benchmarks."""
 
 __version__ = "0.1.0"

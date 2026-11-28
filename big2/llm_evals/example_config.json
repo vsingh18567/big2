@@ -1,0 +1,24 @@
+{
+  "opponent": "smart",
+  "games_per_model": 20,
+  "parallelism": 1,
+  "seed": 9200,
+  "max_candidates": 2048,
+  "output_dir": "runs/llm_evals",
+  "models": [
+    {
+      "name": "gpt4o_mini",
+      "model": "openrouter/openai/gpt-4o-mini",
+      "temperature": 0.2,
+      "max_tokens": 200,
+      "reasoning_effort": null,
+      "structured_output": true
+    },
+    {
+      "name": "claude_sonnet",
+      "model": "openrouter/anthropic/claude-sonnet-4.5",
+      "temperature": 0.2,
+      "max_tokens": 200
+    }
+  ]
+}

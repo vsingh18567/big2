@@ -1,99 +1,69 @@
-# Test Runbook
+# Test and benchmark runbook
 
-Operational commands for validating the Big2 v2 Big 2 stack from a clean
-checkout. Run commands from the repository root unless noted.
+Run these commands from the repository root.
 
-## Environment Setup
-
-Create a virtualenv and install Python dependencies:
+## Setup
 
 ```sh
-uv venv
-source .venv/bin/activate
-uv pip install -e .
+uv sync
+uv pip install -e ./big2-rust
+uv run python -c 'import big2_rust; print(big2_rust.OBS_DIM)'
 ```
 
-Install the Rust PyO3 module into the active virtualenv:
+## Test
 
 ```sh
-uvx maturin develop --manifest-path big2-rust/Cargo.toml --features python
-```
-
-Quick import check:
-
-```sh
-python - <<'PY'
-import big2_rust
-env = big2_rust.Big2VecEnv(2, 123, 128)
-print(env.reset()[:3])
-PY
-```
-
-## Rust Validation
-
-Build and test the Rust rules engine, vectorized env, and PyO3 feature:
-
-```sh
-cargo check --manifest-path big2-rust/Cargo.toml
-cargo check --manifest-path big2-rust/Cargo.toml --features python
 cargo test --manifest-path big2-rust/Cargo.toml
+cargo check --manifest-path big2-rust/Cargo.toml --features python
+uv run pytest big2
 ```
 
-The Rust tests cover action catalog construction, legal move generation,
-single-game env behavior, observation encoding, vectorized env stepping, and
-candidate-list truncation accounting.
+The Rust tests cover the action catalog, legal move generation, rules, observation encoding (including public history), and vectorized stepping. Python tests cover the benchmark adapter, legal heuristic choices, reproducible evaluation, mocked LLM games, and the existing Python simulator and game API.
 
-## Python Validation
-
-Run the Big2 v2 integration tests after installing `big2_rust`:
+## Fixed-opponent benchmark
 
 ```sh
-uv run pytest big2/training/big2_v2/tests/test_big2_v2.py -v
+uv run python -m big2.benchmarks.evaluate --bot smart --opponent random --games 100 --seed 123
+uv run python -m big2.benchmarks.evaluate --bot smart --opponent greedy --games 100 --seed 123
+uv run python -m big2.benchmarks.evaluate --bot smart --opponent smart --games 100 --seed 123
 ```
 
-Useful targeted suites:
+For a future bot, use the same harness:
+
+```python
+from big2.benchmarks.evaluate import evaluate
+
+def choose_move(batch, row, metadata):
+    # Replace with the bot's own decision logic.
+    # Return a legal global move ID, not a candidate slot.
+    return int(batch.candidate_ids[row, batch.candidate_mask[row]][0])
+
+result = evaluate(choose_move, opponent="smart", games=100, seed=123)
+print(result)
+```
+
+The harness runs one bot against three copies of the specified opponent, rotates the bot seat in seeded four-game blocks, validates all selected moves, and returns win rate, confidence interval, terminal reward, and per-seat results. Use the same settings to compare different bots. Use more games for conclusions about strength.
+
+## Optional external LLM evaluation
+
+The existing LLM evaluation harness is independent of checkpoints. It tests one LLM seat against three random, greedy, or smart opponents. To use a real provider, configure `OPENROUTER_API_KEY` and create a local JSON configuration, for example:
+
+```json
+{
+  "opponent": "smart",
+  "games_per_model": 4,
+  "seed": 123,
+  "models": [{"name": "my-llm", "model": "provider/model-id"}]
+}
+```
 
 ```sh
-uv run pytest big2/simulator/tests -v
-uv run pytest big2/game_server/test_api.py -v
+uv run python -m big2.llm_evals.cli --config /path/to/config.json
 ```
 
-Run all currently discoverable Python tests:
+This makes external API calls; the automated test suite uses a mock client instead. A custom opponent selector can be supplied to `LLMMatchRunner` to test future bot implementations against an LLM.
 
-```sh
-uv run pytest big2 -v
-```
+## Troubleshooting
 
-If `uv run` cannot see the local Rust extension, activate `.venv` and rerun
-`uvx maturin develop --manifest-path big2-rust/Cargo.toml --features python`
-before invoking pytest.
-
-## Smoke Training Check
-
-Run a minimal PPO smoke pass without writing checkpoints:
-
-```sh
-uv run python -m big2.training.big2_v2.run \
-  --num-envs 2 \
-  --rollout-steps 4 \
-  --max-candidates 128 \
-  --ppo-epochs 1 \
-  --mini-batch-size 8
-```
-
-Expected output is one line like:
-
-```text
-big2_v2 smoke: samples=8 loss=... entropy=...
-```
-
-## Common Failures
-
-- `ModuleNotFoundError: big2_rust`: install the Rust module with `maturin
-  develop` in the same virtualenv used by pytest or training.
-- Candidate tensor shape errors: confirm the Python command and Rust module were
-  built from the same checkout.
-- Empty or invalid candidate rows: run `cargo test --manifest-path
-  big2-rust/Cargo.toml` first, then rerun the Big2 v2 tests.
-- Truncation-related instability: raise `--max-candidates`; truncation means at
-  least one legal candidate list did not fit the rectangular batch buffer.
+- If `big2_rust` cannot be imported, rebuild the binding in the project virtual environment using the setup command.
+- If candidate lists are truncated, increase `max_candidates` (default 2048). Dropping legal moves invalidates an evaluation.

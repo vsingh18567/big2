@@ -132,6 +132,7 @@ pub struct GameState {
     pub finished: [bool; 4],
     pub is_first_turn: bool,
     pub done: bool,
+    pub public_history: Vec<PublicAction>,
     pub rng_state: u64,
 }
 ```
@@ -158,7 +159,7 @@ active trick is cleared.
 ## Observation
 
 Policies do not receive `GameState` directly. `observe_current_player` returns a
-flat `Observation` of length `OBS_DIM = 135`, normalized from the acting
+flat `Observation` of length `OBS_DIM = 1319`, normalized from the acting
 player's perspective.
 
 Feature layout:
@@ -176,11 +177,20 @@ passed flags:               4 bits, relative seats
 free lead flag:             1 bit
 first turn flag:            1 bit
 last actor relative:        5 one-hot bits
+public history:          1184 scalars (16 slots of 74)
 ```
 
 Relative seat `0` is self, then next clockwise, across, and previous clockwise.
 The final `last actor relative` group has slots for none, self, left, across,
 and right.
+
+### Public action history
+
+The final 1,184 observation values encode the last 16 public actions in
+chronological order with zero padding on the left. Each 74-value slot contains
+a presence bit, 4 relative-actor bits, a 52-card mask, 9 move-kind bits, the
+normalized card count and primary/secondary ranks, 4 high-suit bits, and a
+trick-cleared flag. Passes are included; no private opponent cards are exposed.
 
 ## Vectorized Environment
 
@@ -191,7 +201,7 @@ Batch fields:
 
 ```text
 num_envs:                    scalar
-obs_dim:                     scalar, currently 135
+obs_dim:                     scalar, currently 1319
 max_candidates:              scalar, default 2048
 observations:                [num_envs, obs_dim] row-major f32
 candidate_ids:               [num_envs, max_candidates] row-major i32

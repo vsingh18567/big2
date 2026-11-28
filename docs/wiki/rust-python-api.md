@@ -21,10 +21,15 @@ The module name is `big2_rust`.
 Exports:
 
 ```python
-from big2_rust import Big2VecEnv, OBS_DIM, DEFAULT_MAX_CANDIDATES
+from big2_rust import (
+    Big2VecEnv, OBS_DIM, DEFAULT_MAX_CANDIDATES,
+    OBS_PUBLIC_HISTORY_START, PUBLIC_HISTORY_LEN, PUBLIC_HISTORY_SLOT_DIM,
+)
 ```
 
-`OBS_DIM` is currently `135`. `DEFAULT_MAX_CANDIDATES` is currently `2048`.
+`OBS_DIM` is currently `1319`. `DEFAULT_MAX_CANDIDATES` is currently `2048`.
+History starts at offset 135, with 16 slots of 74 values each.
+See the [observation layout](rust-env.md#observation).
 
 `Big2VecEnv` constructor:
 

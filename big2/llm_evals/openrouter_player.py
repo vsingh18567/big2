@@ -17,8 +17,7 @@ from big2.llm_evals.state_format import MoveOption, system_prompt
 
 
 class LLMClient(Protocol):
-    def choose(self, *, prompt: str, options: list[MoveOption]) -> LLMChoice:
-        ...
+    def choose(self, *, prompt: str, options: list[MoveOption]) -> LLMChoice: ...
 
 
 class MoveResponse(BaseModel):
@@ -195,11 +194,7 @@ def _move_response_format() -> dict[str, Any]:
 
 
 def _response_metadata(response: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: response.get(key)
-        for key in ("id", "provider", "model", "created")
-        if key in response
-    }
+    return {key: response.get(key) for key in ("id", "provider", "model", "created") if key in response}
 
 
 def _provider_error_from_exception(exc: Exception) -> Any | None:

@@ -182,6 +182,7 @@ pub struct GameState {
 
     pub is_first_turn: bool,
     pub done: bool,
+    pub public_history: Vec<PublicAction>,
     pub rng_state: u64,
 }
 ```
@@ -333,7 +334,7 @@ with a free lead.
 
 ## Observation
 
-The neural net does not see `GameState` directly.
+The bot does not see `GameState` directly.
 
 It sees an `Observation`:
 
@@ -346,7 +347,7 @@ pub struct Observation {
 Current observation dimension:
 
 ```text
-OBS_DIM = 135
+OBS_DIM = 1319
 ```
 
 Current feature layout:
@@ -364,6 +365,7 @@ passed flags:               4 bits, perspective-normalized
 free lead flag:             1 bit
 first turn flag:            1 bit
 last actor relative:        5 one-hot bits
+public history:          1184 scalars (16 slots of 74)
 ```
 
 The `last actor relative` field has 5 slots:
@@ -376,9 +378,17 @@ across
 right
 ```
 
+### Public action history
+
+The final 1,184 observation values encode the last 16 public actions in
+chronological order with zero padding on the left. Each 74-value slot contains
+a presence bit, 4 relative-actor bits, a 52-card mask, 9 move-kind bits, the
+normalized card count and primary/secondary ranks, 4 high-suit bits, and a
+trick-cleared flag. Passes are included; no private opponent cards are exposed.
+
 ## Perspective Normalization
 
-The same neural network should be able to play all seats.
+The same bot should be able to play all seats.
 
 So observations are normalized from the acting player's perspective:
 
@@ -395,7 +405,7 @@ For example, if absolute player `2` is acting, card counts are encoded as:
 [player 2, player 3, player 0, player 1]
 ```
 
-This lets the model learn one policy instead of four seat-specific policies.
+This lets a bot use the same decision logic for every seat.
 
 ## Hidden Information Boundary
 
@@ -427,12 +437,12 @@ batched/vectorized environment
 padded candidate arrays
 terminal reward arrays
 PyO3/maturin Python bindings
+recent public action history
 tests for the above
 ```
 
 Not implemented yet:
 
 ```text
-recent public action history
 throughput benchmarks
 ```
