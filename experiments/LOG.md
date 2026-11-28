@@ -63,3 +63,22 @@ Hypothesis: lower-variance advantages → faster PPO progress past the it20–10
 ### X0 expert iteration round 0 (18:30)
 `gen_exit`: self-play where learner seats use search (64 worlds, k6, minp 0.01) on ppo_a it100; records per-candidate
 search Q. `distill.py`: CE toward softmax(Q/tau) + value MSE toward mix of outcome and search value.
+- Round 0 data: 3000 games, 42,850 searched decisions (minp 0.01 skips ~60% of decisions), 457 s on 8 threads
+  (≈94 searched decisions/s). Search player vs heuristic pool: 0.584 win.
+- Distillation (tau 0.05, 4 epochs, lr 1e-4): val CE 1.40 → 1.09 but argmax agreement only 0.54 → 0.55.
+  Net-only eval: base it100 smart 0.480 / greedy 0.609 / random 0.835; distilled 0.482 / 0.613 / 0.843 → **no gain**.
+  Diagnosis: 64-world Q estimates have SE ≈ 0.075 per candidate vs typical Q gaps of a few hundredths, so
+  softmax(Q/0.05) targets are mostly noise; 43k decisions is also small. Shelved; revisit with more worlds/decision.
+
+### Time-budget search
+`ms=1000+threads=14+batch=16`: ~3000 worlds per searched decision under load, 980 ms mean / 1065 ms max
+(adaptive stop predicts the next chunk's duration).
+
+### Misc (18:40)
+- `show` viewer: it120 net plays sensibly (pairs off low cards, saves 2♣ for control, passes correctly).
+- Rollout cost: network ≈70% of rollout time with the 3x512 net (random-weight timing: 3x512 340 ms, 2x256 222 ms,
+  2x128 99 ms per 128-world decision). → distilling a 2x256 rollout net (`distill_policy.py`, run roll256).
+- GPU only ~55% utilised with 2 PPO runs + distill: learners are launch-overhead bound, so extra runs are cheap.
+
+### E4 ppo_d — bigger net (18:42)
+4x1024 tower, joint 512, head 256; otherwise ppo_a. ~5x inference cost; iteration ~60 s under load (vs ~8–20 s).

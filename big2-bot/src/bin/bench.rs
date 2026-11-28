@@ -2,7 +2,7 @@
 //! Usage: bench --net W --specs "search:...;search:..." --positions 50
 use std::sync::Arc;
 
-use big2_bot::agent::{ModelCache, NetEval, make_agent};
+use big2_bot::agent::{Agent, ModelCache, NetEval};
 use big2_bot::args::Args;
 use big2_bot::batch::{BatchBufs, forward_batch};
 use big2_bot::features::{action_dim, encode_action, encode_state, state_dim};
@@ -58,13 +58,23 @@ fn main() {
     println!("parity: max|dv|={dv:.2e} max|dlogit|={dl:.2e} over {} positions", positions.len());
     let mut cache = ModelCache::default();
     for spec in a.str("specs", "").split(';').filter(|s| !s.is_empty()) {
-        let mut agent = make_agent(spec, &mut cache);
+        let mut agent = big2_bot::search::build_search_agent(&[spec.trim_start_matches("search:")], &mut cache, spec);
         let t0 = std::time::Instant::now();
+        let mut worlds = 0.0;
+        let mut searched = 0;
+        let mut maxt = 0f64;
         for g in &positions {
             g.legal_moves(&mut legal);
             let info = g.info();
+            let t1 = std::time::Instant::now();
             agent.act(&info, &[], &legal, &mut rng);
+            maxt = maxt.max(t1.elapsed().as_secs_f64() * 1000.0);
+            if let Some(s) = agent.last_stats.first() {
+                worlds += s.3 as f64;
+                searched += 1;
+            }
         }
-        println!("{spec}: {:.1} ms/decision", t0.elapsed().as_secs_f64() * 1000.0 / positions.len() as f64);
+        println!("{spec}: {:.1} ms/decision (max {:.0}), {:.0} worlds/searched decision, {searched}/{} searched",
+            t0.elapsed().as_secs_f64() * 1000.0 / positions.len() as f64, maxt, worlds / searched.max(1) as f64, positions.len());
     }
 }

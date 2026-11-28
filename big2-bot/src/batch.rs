@@ -279,3 +279,79 @@ impl BatchRoller {
         out
     }
 }
+
+/// Log-likelihood of the opponents' public actions under the policy for each hypothesised
+/// world (current hands), replaying all worlds in lockstep with batched inference.
+pub fn history_loglik_batch(
+    model: &Model,
+    info: &crate::info::Info,
+    hist: &[crate::info::Action],
+    worlds: &[[u64; 4]],
+    bufs: &mut BatchBufs,
+) -> Vec<f32> {
+    let (sd, ad) = (state_dim(), action_dim());
+    let me = info.me as usize;
+    let n = worlds.len();
+    let mut games: Vec<Game> = worlds
+        .iter()
+        .map(|w| {
+            let mut init = [0u64; 4];
+            for p in 0..4 {
+                init[p] = w[p] | info.played[p];
+            }
+            Game::from_hands(init)
+        })
+        .collect();
+    let mut ll = vec![0f32; n];
+    let mut legal = Vec::with_capacity(128);
+    let mut states = Vec::new();
+    let mut cands = Vec::new();
+    let mut owner = Vec::new();
+    let mut chosen_flat: Vec<(usize, usize, usize)> = Vec::new(); // (world, cand_start, count/chosen)
+    let mut chosen_idx = Vec::new();
+    let (mut values, mut logits) = (Vec::new(), Vec::new());
+    for a in hist {
+        let p = a.actor as usize;
+        if p != me {
+            states.clear();
+            cands.clear();
+            owner.clear();
+            chosen_flat.clear();
+            chosen_idx.clear();
+            for (wi, g) in games.iter().enumerate() {
+                g.legal_moves(&mut legal);
+                if legal.len() <= 1 {
+                    continue;
+                }
+                let info_p = g.info();
+                let r = chosen_flat.len();
+                let off = states.len();
+                states.resize(off + sd, 0);
+                encode_state(&info_p, &mut states[off..]);
+                let cs = owner.len();
+                for &m in &legal {
+                    let o = cands.len();
+                    cands.resize(o + ad, 0);
+                    encode_action(&info_p, m, &mut cands[o..]);
+                    owner.push(r as u32);
+                }
+                let ci = legal.iter().position(|&m| m == a.mv).unwrap_or(0);
+                chosen_flat.push((wi, cs, legal.len()));
+                chosen_idx.push(ci);
+            }
+            if !chosen_flat.is_empty() {
+                forward_batch(model, &states, chosen_flat.len(), &cands, &owner, bufs, &mut values, &mut logits);
+                for (r, &(wi, cs, k)) in chosen_flat.iter().enumerate() {
+                    let lg = &logits[cs..cs + k];
+                    let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    let lse = mx + lg.iter().map(|l| (l - mx).exp()).sum::<f32>().ln();
+                    ll[wi] += (lg[chosen_idx[r]] - lse).max(-14.0);
+                }
+            }
+        }
+        for g in games.iter_mut() {
+            g.step(a.mv);
+        }
+    }
+    ll
+}

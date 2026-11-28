@@ -40,6 +40,14 @@ pub struct SearchConfig {
     pub time_ms: f64,
     /// Batched lockstep rollouts with this many worlds per chunk (0 = unbatched).
     pub batch: usize,
+    /// Likelihood tempering exponent for belief weighting.
+    pub bbeta: f32,
+    /// Resampled belief pool size in time mode.
+    pub pool: usize,
+    /// Successive elimination z-threshold in time mode (0 = off).
+    pub prune: f64,
+    /// Fraction of the time budget spent before pruning.
+    pub prune_frac: f64,
 }
 
 impl Default for SearchConfig {
@@ -56,6 +64,10 @@ impl Default for SearchConfig {
             min_prob: 0.0,
             time_ms: 0.0,
             batch: 0,
+            bbeta: 1.0,
+            pool: 512,
+            prune: 0.0,
+            prune_frac: 0.3,
         }
     }
 }
@@ -135,37 +147,6 @@ impl Roller {
     }
 }
 
-/// Replay the public history with a hypothesised deal and return the log-likelihood
-/// of the opponents' non-forced actions under the policy (temperature 1).
-fn history_loglik(eval: &mut NetEval, info: &Info, hist: &[Action], current_hands: &[u64; 4], legal: &mut Vec<u32>) -> f32 {
-    let t = crate::tables::tables();
-    let me = info.me as usize;
-    // Initial hands = current hands + everything each player has played.
-    let mut init = [0u64; 4];
-    for p in 0..4 {
-        init[p] = current_hands[p] | info.played[p];
-    }
-    let mut g = Game::from_hands(init);
-    let mut ll = 0.0f32;
-    for a in hist {
-        debug_assert_eq!(g.turn, a.actor);
-        let p = a.actor as usize;
-        if p != me {
-            g.legal_moves(legal);
-            if legal.len() > 1 {
-                let info_p = g.info();
-                eval.run(&info_p, legal);
-                eval.softmax(1.0);
-                let idx = legal.iter().position(|&m| m == a.mv).expect("history move must be legal in world");
-                ll += eval.probs[idx].max(1e-6).ln();
-            }
-        }
-        let _ = t;
-        g.step(a.mv);
-    }
-    ll
-}
-
 impl SearchAgent {
     fn candidates(&mut self, info: &Info, legal: &[u32]) -> Vec<(u32, f32)> {
         self.root.run(info, legal);
@@ -182,14 +163,14 @@ impl SearchAgent {
         if self.cfg.belief == 0 || hist.is_empty() {
             return (0..n).map(|_| sample_world(info, rng)).collect();
         }
-        // Importance resampling: draw belief*n uniform worlds, weight by policy likelihood of history.
+        // Importance resampling: draw belief*n uniform worlds, weight by tempered policy likelihood of history.
         let m = n * self.cfg.belief;
-        let mut legal = Vec::with_capacity(128);
-        let mut eval = NetEval::new(self.roll_model.clone());
         let pool: Vec<[u64; 4]> = (0..m).map(|_| sample_world(info, rng)).collect();
-        let ll: Vec<f32> = pool.iter().map(|w| history_loglik(&mut eval, info, hist, w, &mut legal)).collect();
+        let mut bufs = crate::batch::BatchBufs::default();
+        let ll = crate::batch::history_loglik_batch(&self.roll_model, info, hist, &pool, &mut bufs);
+        let beta = self.cfg.bbeta;
         let mx = ll.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let w: Vec<f64> = ll.iter().map(|l| ((l - mx) as f64).exp()).collect();
+        let w: Vec<f64> = ll.iter().map(|l| (beta as f64 * (l - mx) as f64).exp()).collect();
         let total: f64 = w.iter().sum();
         // Systematic resampling.
         let mut out = Vec::with_capacity(n);
@@ -209,116 +190,201 @@ impl SearchAgent {
     }
 }
 
+/// Where a worker thread gets its worlds from.
+enum WorldSource<'a> {
+    /// A fixed list, split across threads.
+    Fixed(&'a [[u64; 4]]),
+    /// Resample from a weighted pool until the deadline.
+    Pool(&'a [[u64; 4]], Instant),
+    /// Fresh uniform worlds until the deadline.
+    Uniform(Instant),
+}
+
+use std::time::{Duration, Instant};
+
+/// Roll out every candidate on a set of worlds (common random numbers per world).
+/// Returns one row of `cands.len()` outcomes per world.
+fn run_worlds(
+    roll_model: &Arc<Model>,
+    cfg: &SearchConfig,
+    info: &Info,
+    cands: &[u32],
+    src: &WorldSource,
+    seeds: &[u64],
+) -> Vec<Vec<f32>> {
+    let me = info.me as usize;
+    let k = cands.len();
+    let nthreads = seeds.len();
+    let results: Vec<Vec<Vec<f32>>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..nthreads)
+            .map(|ti| {
+                let roll_model = roll_model.clone();
+                let seed = seeds[ti];
+                s.spawn(move || {
+                    let mut rng = Rng::new(seed);
+                    let mut rows: Vec<Vec<f32>> = Vec::new();
+                    let chunk = cfg.batch.max(1);
+                    let mut roller = Roller { eval: NetEval::new(roll_model.clone()), legal: Vec::with_capacity(128) };
+                    let mut broller = (cfg.batch > 0).then(|| BatchRoller::new(roll_model));
+                    let mut first = true;
+                    let mut last_chunk = Duration::ZERO;
+                    loop {
+                        let t0 = Instant::now();
+                        let worlds: Vec<[u64; 4]> = match src {
+                            WorldSource::Fixed(ws) => {
+                                if !first {
+                                    break;
+                                }
+                                ws.iter().skip(ti).step_by(nthreads).copied().collect()
+                            }
+                            WorldSource::Pool(pw, dl) => {
+                                if !first && t0 + last_chunk >= *dl {
+                                    break;
+                                }
+                                (0..chunk).map(|_| pw[rng.below(pw.len() as u32) as usize]).collect()
+                            }
+                            WorldSource::Uniform(dl) => {
+                                if !first && t0 + last_chunk >= *dl {
+                                    break;
+                                }
+                                (0..chunk).map(|_| sample_world(info, &mut rng)).collect()
+                            }
+                        };
+                        first = false;
+                        if worlds.is_empty() {
+                            break;
+                        }
+                        if let Some(br) = broller.as_mut() {
+                            for wchunk in worlds.chunks(chunk) {
+                                let mut games = Vec::with_capacity(wchunk.len() * k);
+                                let mut rngs = Vec::with_capacity(wchunk.len() * k);
+                                for w in wchunk {
+                                    let base = Game::from_info(info, *w);
+                                    let rs = rng.next_u64();
+                                    for &mv in cands {
+                                        let mut g = base;
+                                        g.step(mv);
+                                        games.push(g);
+                                        rngs.push(Rng::new(rs));
+                                    }
+                                }
+                                let mes = vec![me as u8; games.len()];
+                                let out = br.rollout(&mut games, &mes, cfg.depth, cfg.rtemp, cfg.lw, &mut rngs);
+                                for row in out.chunks(k) {
+                                    rows.push(row.to_vec());
+                                }
+                            }
+                        } else {
+                            for w in &worlds {
+                                let base = Game::from_info(info, *w);
+                                let roll_seed = rng.next_u64();
+                                let mut row = Vec::with_capacity(k);
+                                for &mv in cands {
+                                    let mut g = base;
+                                    g.step(mv);
+                                    let mut r2 = Rng::new(roll_seed);
+                                    row.push(roller.rollout(g, me, cfg, &mut r2));
+                                }
+                                rows.push(row);
+                            }
+                        }
+                        last_chunk = t0.elapsed();
+                    }
+                    rows
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    results.into_iter().flatten().collect()
+}
+
 impl Agent for SearchAgent {
     fn act(&mut self, info: &Info, hist: &[Action], legal: &[u32], rng: &mut Rng) -> u32 {
         self.last_stats.clear();
         if legal.len() == 1 {
             return legal[0];
         }
+        let start = Instant::now();
         let cands = self.candidates(info, legal);
         if cands.len() == 1 {
             return cands[0].0;
         }
         let cfg = self.cfg.clone();
-        let me = info.me as usize;
         let nthreads = cfg.threads.max(1);
-        let deadline = (cfg.time_ms > 0.0).then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(cfg.time_ms / 1000.0));
+        let moves: Vec<u32> = cands.iter().map(|c| c.0).collect();
         let roll_model = self.roll_model.clone();
-        let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-        // Pre-sample worlds for the fixed-budget case (belief weighting needs the full set).
-        let fixed_worlds = if deadline.is_none() { Some(self.sample_worlds(info, hist, cfg.worlds, rng)) } else { None };
-        let fixed_ref = &fixed_worlds;
-        let cands_ref = &cands;
-        let k = cands.len();
-        let results: Vec<(Vec<f64>, usize)> = std::thread::scope(|s| {
-            let handles: Vec<_> = (0..nthreads)
-                .map(|ti| {
-                    let roll_model = roll_model.clone();
-                    let cfg = &cfg;
-                    let seed = seeds[ti];
-                    s.spawn(move || {
-                        let mut rng = Rng::new(seed);
-                        let mut roller = Roller { eval: NetEval::new(roll_model.clone()), legal: Vec::with_capacity(128) };
-                        let mut broller = if cfg.batch > 0 { Some(BatchRoller::new(roll_model)) } else { None };
-                        let mut sums = vec![0f64; k];
-                        let mut done = 0usize;
-                        let chunk = if cfg.batch > 0 { cfg.batch } else { 1 };
-                        let mut first = true;
-                        loop {
-                            let worlds: Vec<[u64; 4]> = match fixed_ref {
-                                Some(ws) => {
-                                    if !first {
-                                        break;
-                                    }
-                                    ws.iter().skip(ti).step_by(nthreads).copied().collect()
-                                }
-                                None => {
-                                    if !first && std::time::Instant::now() >= deadline.unwrap() {
-                                        break;
-                                    }
-                                    (0..chunk).map(|_| sample_world(info, &mut rng)).collect()
-                                }
-                            };
-                            first = false;
-                            if worlds.is_empty() {
-                                break;
-                            }
-                            if let Some(br) = broller.as_mut() {
-                                for wchunk in worlds.chunks(chunk) {
-                                    let mut games = Vec::with_capacity(wchunk.len() * k);
-                                    let mut rngs = Vec::with_capacity(wchunk.len() * k);
-                                    for w in wchunk {
-                                        let base = Game::from_info(info, *w);
-                                        let rs = rng.next_u64();
-                                        for &(mv, _) in cands_ref.iter() {
-                                            let mut g = base;
-                                            g.step(mv);
-                                            games.push(g);
-                                            rngs.push(Rng::new(rs));
-                                        }
-                                    }
-                                    let mes = vec![me as u8; games.len()];
-                                    let out = br.rollout(&mut games, &mes, cfg.depth, cfg.rtemp, cfg.lw, &mut rngs);
-                                    for (gi, v) in out.iter().enumerate() {
-                                        sums[gi % k] += *v as f64;
-                                    }
-                                    done += wchunk.len();
-                                }
-                            } else {
-                                for w in &worlds {
-                                    let base = Game::from_info(info, *w);
-                                    let roll_seed = rng.next_u64();
-                                    for (ci, &(mv, _)) in cands_ref.iter().enumerate() {
-                                        let mut g = base;
-                                        g.step(mv);
-                                        let mut r2 = Rng::new(roll_seed);
-                                        sums[ci] += roller.rollout(g, me, cfg, &mut r2) as f64;
-                                    }
-                                    done += 1;
-                                }
-                            }
-                        }
-                        (sums, done)
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
-        });
+        // Per candidate: sum of outcomes and count over all worlds it was evaluated on.
         let mut sums = vec![0f64; cands.len()];
-        let mut n = 0;
-        for (s, d) in &results {
-            for (a, b) in sums.iter_mut().zip(s) {
-                *a += b;
+        let mut counts = vec![0usize; cands.len()];
+        if cfg.time_ms <= 0.0 {
+            let worlds = self.sample_worlds(info, hist, cfg.worlds, rng);
+            let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
+            let rows = run_worlds(&roll_model, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
+            for r in &rows {
+                for (c, v) in r.iter().enumerate() {
+                    sums[c] += *v as f64;
+                    counts[c] += 1;
+                }
             }
-            n += d;
+        } else {
+            let deadline = start + Duration::from_secs_f64(cfg.time_ms / 1000.0);
+            let pool = (cfg.belief > 0 && !hist.is_empty()).then(|| self.sample_worlds(info, hist, cfg.pool, rng));
+            let src_until = |dl: Instant| match &pool {
+                Some(p) => WorldSource::Pool(p, dl),
+                None => WorldSource::Uniform(dl),
+            };
+            let mut active: Vec<usize> = (0..cands.len()).collect();
+            if cfg.prune > 0.0 && cands.len() > 2 {
+                // Phase 1: all candidates; then drop those clearly worse than the leader.
+                let now = Instant::now();
+                let p1 = now + (deadline - now).mul_f64(cfg.prune_frac);
+                let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
+                let rows = run_worlds(&roll_model, &cfg, info, &moves, &src_until(p1), &seeds);
+                for r in &rows {
+                    for (c, v) in r.iter().enumerate() {
+                        sums[c] += *v as f64;
+                        counts[c] += 1;
+                    }
+                }
+                let n = rows.len().max(1) as f64;
+                let best = (0..cands.len()).max_by(|&a, &b| sums[a].partial_cmp(&sums[b]).unwrap()).unwrap();
+                active = (0..cands.len())
+                    .filter(|&c| {
+                        if c == best {
+                            return true;
+                        }
+                        let d: Vec<f64> = rows.iter().map(|r| (r[c] - r[best]) as f64).collect();
+                        let mean = d.iter().sum::<f64>() / n;
+                        let var = d.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n - 1.0).max(1.0);
+                        mean + cfg.prune * (var / n).sqrt() >= 0.0
+                    })
+                    .collect();
+            }
+            if active.len() > 1 {
+                let sub: Vec<u32> = active.iter().map(|&c| moves[c]).collect();
+                let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
+                let rows = run_worlds(&roll_model, &cfg, info, &sub, &src_until(deadline), &seeds);
+                for r in &rows {
+                    for (j, v) in r.iter().enumerate() {
+                        sums[active[j]] += *v as f64;
+                        counts[active[j]] += 1;
+                    }
+                }
+            }
+            // Pruned candidates keep their phase-1 means but cannot win unless they are the only option.
+            for c in 0..cands.len() {
+                if !active.contains(&c) {
+                    sums[c] = f64::NEG_INFINITY;
+                }
+            }
         }
-        self.last_stats.clear();
         let mut best = 0;
         let mut best_score = f64::NEG_INFINITY;
         for (ci, &(mv, p)) in cands.iter().enumerate() {
-            let mean = sums[ci] / n.max(1) as f64;
+            let mean = sums[ci] / counts[ci].max(1) as f64;
             let score = mean + cfg.prior as f64 * (p.max(1e-6) as f64).ln();
-            self.last_stats.push((mv, p, mean as f32, n as f32));
+            self.last_stats.push((mv, p, if mean.is_finite() { mean as f32 } else { f32::NAN }, counts[ci] as f32));
             if score > best_score {
                 best_score = score;
                 best = ci;
@@ -352,6 +418,10 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
             "minp" => cfg.min_prob = v.parse().unwrap(),
             "ms" => cfg.time_ms = v.parse().unwrap(),
             "batch" => cfg.batch = v.parse().unwrap(),
+            "bbeta" => cfg.bbeta = v.parse().unwrap(),
+            "pool" => cfg.pool = v.parse().unwrap(),
+            "prune" => cfg.prune = v.parse().unwrap(),
+            "pfrac" => cfg.prune_frac = v.parse().unwrap(),
             other => panic!("unknown search option {other}"),
         }
     }
