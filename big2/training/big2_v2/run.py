@@ -7,6 +7,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from big2.training.big2_v2.checkpoints import (
     load_checkpoint_partial,
     save_checkpoint,
 )
-from big2.training.big2_v2.config import LoggingMode, OpponentMixConfig, Big2V2Config
+from big2.training.big2_v2.config import Big2V2Config, LoggingMode, OpponentMixConfig
 from big2.training.big2_v2.curriculum import (
     TrainingControls,
     smart_greedy_score_from_evals,
@@ -58,14 +59,29 @@ def build_policy(
     *,
     obs_dim: int | None = None,
     candidate_set_context: bool | None = None,
+    candidate_set_encoder: str | None = None,
     dynamic_action_features: bool | None = None,
+    public_history_context: bool | None = None,
+    public_history_encoder: str | None = None,
+    card_set_context: bool | None = None,
+    card_set_encoder: str | None = None,
 ) -> Big2V2ActorCritic:
     if obs_dim is None:
         obs_dim = env.reset().obs_dim
     if candidate_set_context is None:
         candidate_set_context = config.candidate_set_context
+    if candidate_set_encoder is None:
+        candidate_set_encoder = config.candidate_set_encoder
     if dynamic_action_features is None:
         dynamic_action_features = config.dynamic_action_features
+    if public_history_context is None:
+        public_history_context = config.public_history_context
+    if public_history_encoder is None:
+        public_history_encoder = config.public_history_encoder
+    if card_set_context is None:
+        card_set_context = config.card_set_context
+    if card_set_encoder is None:
+        card_set_encoder = config.card_set_encoder
     return Big2V2ActorCritic(
         obs_dim=obs_dim,
         num_actions=env.num_actions,
@@ -75,7 +91,16 @@ def build_policy(
         action_feature_hidden=config.action_feature_hidden,
         action_hidden=config.action_hidden,
         candidate_set_context=candidate_set_context,
+        candidate_set_encoder=candidate_set_encoder,
+        candidate_attention_heads=config.candidate_attention_heads,
         dynamic_action_features=dynamic_action_features,
+        public_history_context=public_history_context,
+        public_history_encoder=public_history_encoder,
+        history_hidden=config.history_hidden,
+        card_set_context=card_set_context,
+        card_set_encoder=card_set_encoder,
+        card_emb_dim=config.card_emb_dim,
+        card_attention_heads=config.card_attention_heads,
     ).to(config.device)
 
 
@@ -119,7 +144,12 @@ def run_smoke(config: Big2V2Config) -> None:
     print(f"big2_v2 smoke: samples={stats.samples} loss={stats.total_loss:.4f} entropy={stats.entropy:.4f}")
 
 
-def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
+def run_training(
+    config: Big2V2Config,
+    *,
+    resume: bool = False,
+    after_checkpoint: Callable[[Path, dict[str, Any]], None] | None = None,
+) -> None:
     torch.manual_seed(config.seed)
     rng = random.Random(config.seed)
     env = RustVecEnvAdapter(
@@ -131,6 +161,8 @@ def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
     batch = env.reset()
     policy = build_policy(env, config, obs_dim=batch.obs_dim)
     optimizer = torch.optim.Adam(policy.parameters(), lr=config.lr)
+    rollout_device = torch.device(config.device)
+    update_device = torch.device(config.update_device or config.device)
     metrics_path = Path(config.metrics_path)
     latest_smart_greedy_score = _latest_smart_greedy_score_from_metrics(metrics_path) if resume else None
     start_batch = 1
@@ -152,6 +184,7 @@ def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
     config_row = {
         "event": "config",
         "config": asdict(config),
+        "model": _model_metadata(policy),
         "git_commit": _git_commit(),
         "torch_version": torch.__version__,
     }
@@ -180,6 +213,9 @@ def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
         )
         rollout_seconds = time.perf_counter() - rollout_started_at
         update_started_at = time.perf_counter()
+        if update_device != rollout_device:
+            policy.to(update_device)
+            _move_optimizer_state(optimizer, update_device)
         stats = ppo_update(
             policy=policy,
             buffer=buffer,
@@ -192,8 +228,10 @@ def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
             value_coef=config.value_coef,
             entropy_coef=controls.entropy_coef,
             max_grad_norm=config.max_grad_norm,
-            device=config.device,
+            device=update_device,
         )
+        if update_device != rollout_device:
+            policy.to(rollout_device)
         update_seconds = time.perf_counter() - update_started_at
 
         row = _build_training_row(
@@ -239,6 +277,8 @@ def run_training(config: Big2V2Config, *, resume: bool = False) -> None:
             )
             checkpoint_seconds = time.perf_counter() - checkpoint_started_at
             row["checkpoint_path"] = str(path)
+            if after_checkpoint is not None:
+                after_checkpoint(path, row)
             if config.checkpoint_opponent_refresh:
                 checkpoint_opponent_pool = _load_checkpoint_opponent_pool(env, config, obs_dim=batch.obs_dim)
 
@@ -361,6 +401,24 @@ def _build_training_row(
     return row
 
 
+def _move_optimizer_state(optimizer: torch.optim.Optimizer, device: torch.device) -> None:
+    for state in optimizer.state.values():
+        for key, value in state.items():
+            if isinstance(value, torch.Tensor) and value.device != device:
+                state[key] = value.to(device)
+
+
+def _model_metadata(policy: Big2V2ActorCritic) -> dict[str, Any]:
+    trainable_params = sum(param.numel() for param in policy.parameters() if param.requires_grad)
+    total_params = sum(param.numel() for param in policy.parameters())
+    buffers = sum(buffer.numel() for buffer in policy.buffers())
+    return {
+        "trainable_params": trainable_params,
+        "total_params": total_params,
+        "buffers": buffers,
+    }
+
+
 def _run_evals(*, policy: Big2V2ActorCritic, config: Big2V2Config, batch_idx: int) -> dict[str, Any]:
     evals: dict[str, Any] = {}
     seats = range(4) if config.eval_all_seats else (config.eval_policy_seat,)
@@ -408,12 +466,22 @@ def _load_checkpoint_opponent_pool(
     paths = _checkpoint_opponent_paths(config)
     policies: list[Big2V2ActorCritic] = []
     for path in paths:
+        public_history_context = _checkpoint_uses_public_history_context(path, device=config.device)
         opponent = build_policy(
             env,
             config,
             obs_dim=obs_dim,
             candidate_set_context=_checkpoint_uses_candidate_set_context(path, device=config.device),
+            candidate_set_encoder=_checkpoint_candidate_set_encoder(path, device=config.device),
             dynamic_action_features=_checkpoint_uses_dynamic_action_features(path, device=config.device),
+            public_history_context=public_history_context,
+            public_history_encoder=(
+                _checkpoint_public_history_encoder(path, device=config.device)
+                if public_history_context
+                else config.public_history_encoder
+            ),
+            card_set_context=_checkpoint_uses_card_set_context(path, device=config.device),
+            card_set_encoder=_checkpoint_card_set_encoder(path, device=config.device),
         )
         load_checkpoint_partial(path=path, policy=opponent, map_location=config.device)
         opponent.eval()
@@ -425,12 +493,79 @@ def _load_checkpoint_opponent_pool(
 
 def _checkpoint_uses_candidate_set_context(path: Path, *, device: str) -> bool:
     payload = torch.load(path, map_location=device)
-    return any(key.startswith("candidate_context_projection.") for key in payload.get("model_state", {}))
+    config = payload.get("config", {})
+    if "candidate_set_context" in config:
+        return bool(config["candidate_set_context"])
+    return any(
+        key.startswith(("candidate_context_projection.", "candidate_self_attention."))
+        for key in payload.get("model_state", {})
+    )
+
+
+def _checkpoint_candidate_set_encoder(path: Path, *, device: str) -> str:
+    payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if config.get("candidate_set_encoder") in {"summary", "attention"}:
+        return config["candidate_set_encoder"]
+    if any(key.startswith("candidate_self_attention.") for key in payload.get("model_state", {})):
+        return "attention"
+    return "summary"
 
 
 def _checkpoint_uses_dynamic_action_features(path: Path, *, device: str) -> bool:
     payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if "dynamic_action_features" in config:
+        return bool(config["dynamic_action_features"])
     return any(key.startswith("candidate_outcome_encoder.") for key in payload.get("model_state", {}))
+
+
+def _checkpoint_uses_public_history_context(path: Path, *, device: str) -> bool:
+    payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if "public_history_context" in config:
+        return bool(config["public_history_context"])
+    return any(
+        key.startswith(("history_encoder.", "history_input_projection.", "history_position_embedding."))
+        or key == "history_attention_query"
+        for key in payload.get("model_state", {})
+    )
+
+
+def _checkpoint_public_history_encoder(path: Path, *, device: str) -> str:
+    payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if config.get("public_history_encoder") in {"gru", "attention"}:
+        return config["public_history_encoder"]
+    keys = payload.get("model_state", {})
+    if any(
+        key.startswith(("history_input_projection.", "history_position_embedding."))
+        or key == "history_attention_query"
+        for key in keys
+    ):
+        return "attention"
+    return "gru"
+
+
+def _checkpoint_uses_card_set_context(path: Path, *, device: str) -> bool:
+    payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if "card_set_context" in config:
+        return bool(config["card_set_context"])
+    return any(
+        key.startswith(("card_embedding.", "card_attention_", "card_self_attention."))
+        for key in payload.get("model_state", {})
+    )
+
+
+def _checkpoint_card_set_encoder(path: Path, *, device: str) -> str:
+    payload = torch.load(path, map_location=device)
+    config = payload.get("config", {})
+    if config.get("card_set_encoder") in {"summary", "attention"}:
+        return config["card_set_encoder"]
+    if any(key.startswith(("card_attention_", "card_self_attention.")) for key in payload.get("model_state", {})):
+        return "attention"
+    return "summary"
 
 
 def _checkpoint_opponent_paths(config: Big2V2Config) -> list[Path]:
@@ -565,13 +700,23 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--entropy-coef", type=float, default=0.02)
     parser.add_argument("--candidate-set-context", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--candidate-set-encoder", choices=("summary", "attention"), default="summary")
+    parser.add_argument("--candidate-attention-heads", type=int, default=4)
     parser.add_argument("--dynamic-action-features", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--public-history-context", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--public-history-encoder", choices=("gru", "attention"), default="gru")
+    parser.add_argument("--history-hidden", type=int, default=128)
+    parser.add_argument("--card-set-context", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--card-set-encoder", choices=("summary", "attention"), default="summary")
+    parser.add_argument("--card-emb-dim", type=int, default=64)
+    parser.add_argument("--card-attention-heads", type=int, default=4)
     parser.add_argument("--entropy-schedule", choices=("constant", "linear"), default="constant")
     parser.add_argument("--entropy-start-coef", type=float, default=None)
     parser.add_argument("--entropy-end-coef", type=float, default=None)
     parser.add_argument("--entropy-schedule-batches", type=int, default=0)
     parser.add_argument("--terminal-reward-mode", choices=("card-fraction", "win-loss"), default="win-loss")
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--update-device", default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--greedy-weight", type=float, default=0.20)
     parser.add_argument("--smart-weight", type=float, default=0.20)
@@ -631,7 +776,16 @@ def main() -> None:
         mini_batch_size=args.mini_batch_size,
         lr=args.lr,
         candidate_set_context=args.candidate_set_context,
+        candidate_set_encoder=args.candidate_set_encoder,
+        candidate_attention_heads=args.candidate_attention_heads,
         dynamic_action_features=args.dynamic_action_features,
+        public_history_context=args.public_history_context,
+        public_history_encoder=args.public_history_encoder,
+        history_hidden=args.history_hidden,
+        card_set_context=args.card_set_context,
+        card_set_encoder=args.card_set_encoder,
+        card_emb_dim=args.card_emb_dim,
+        card_attention_heads=args.card_attention_heads,
         entropy_coef=args.entropy_coef,
         entropy_schedule=args.entropy_schedule,
         entropy_start_coef=args.entropy_start_coef,
@@ -639,6 +793,7 @@ def main() -> None:
         entropy_schedule_batches=args.entropy_schedule_batches,
         terminal_reward_mode=args.terminal_reward_mode.replace("-", "_"),
         device=args.device,
+        update_device=args.update_device,
         seed=args.seed,
         checkpoint_dir=args.checkpoint_dir,
         init_checkpoint=args.init_checkpoint,

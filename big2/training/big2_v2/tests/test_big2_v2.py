@@ -6,16 +6,27 @@ import random
 import torch
 
 from big2.training.big2_v2.checkpoints import load_checkpoint, load_checkpoint_partial, save_checkpoint
-from big2.training.big2_v2.config import OpponentMixConfig, Big2V2Config
+from big2.training.big2_v2.config import Big2V2Config, OpponentMixConfig
 from big2.training.big2_v2.curriculum import entropy_coef_for_batch, training_controls_for_batch
 from big2.training.big2_v2.env_adapter import RustVecEnvAdapter
 from big2.training.big2_v2.evaluate import evaluate_policy
-from big2.training.big2_v2.model import DYNAMIC_ACTION_FEATURE_DIM, OBS_FREE_LEAD, Big2V2ActorCritic
+from big2.training.big2_v2.model import (
+    DYNAMIC_ACTION_FEATURE_DIM,
+    OBS_FREE_LEAD,
+    OBS_PUBLIC_HISTORY_START,
+    Big2V2ActorCritic,
+)
 from big2.training.big2_v2.opponents import greedy_slot, smart_slot
 from big2.training.big2_v2.rollout import Big2V2RolloutState, collect_rollout
 from big2.training.big2_v2.run import (
     _build_training_row,
+    _checkpoint_candidate_set_encoder,
+    _checkpoint_card_set_encoder,
     _checkpoint_opponent_paths,
+    _checkpoint_public_history_encoder,
+    _checkpoint_uses_candidate_set_context,
+    _checkpoint_uses_card_set_context,
+    _checkpoint_uses_public_history_context,
     _load_checkpoint_opponent_pool,
     _opponent_mix_from_args,
     build_policy,
@@ -293,7 +304,10 @@ def test_partial_checkpoint_load_warm_starts_extended_dynamic_features(tmp_path)
     )
     checkpoint_payload = torch.load(checkpoint, map_location="cpu")
     old_width = DYNAMIC_ACTION_FEATURE_DIM - 18
-    source_outcome_weight = checkpoint_payload["model_state"]["candidate_outcome_encoder.0.weight"][:, :old_width].clone()
+    source_outcome_weight = checkpoint_payload["model_state"]["candidate_outcome_encoder.0.weight"][
+        :,
+        :old_width,
+    ].clone()
     checkpoint_payload["model_state"]["candidate_outcome_encoder.0.weight"] = source_outcome_weight
     torch.save(checkpoint_payload, checkpoint)
 
@@ -333,6 +347,186 @@ def test_model_masks_invalid_candidate_slots() -> None:
     assert (logits[~batch.candidate_mask] < -1.0e8).all()
 
 
+def test_default_model_ignores_public_history_tail() -> None:
+    env = make_env(num_envs=2, max_candidates=32)
+    batch = env.reset()
+    policy = make_policy(env, batch.obs_dim)
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+    altered = batch.obs.clone()
+    if altered.shape[1] > OBS_PUBLIC_HISTORY_START:
+        altered[:, OBS_PUBLIC_HISTORY_START:] = torch.randn_like(altered[:, OBS_PUBLIC_HISTORY_START:])
+    altered_logits, altered_values = policy(altered, batch.candidate_ids, batch.candidate_mask)
+
+    assert torch.allclose(logits, altered_logits)
+    assert torch.allclose(values, altered_values)
+
+
+def test_public_history_context_uses_public_history_tail() -> None:
+    torch.manual_seed(1234)
+    env = make_env(num_envs=2, max_candidates=32)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        public_history_context=True,
+        history_hidden=16,
+    )
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+    altered = batch.obs.clone()
+    altered[:, OBS_PUBLIC_HISTORY_START] = 1.0
+    altered[:, OBS_PUBLIC_HISTORY_START + 1] = 1.0
+    altered[:, OBS_PUBLIC_HISTORY_START + 1 + 4 + 52] = 1.0
+    altered_logits, altered_values = policy(altered, batch.candidate_ids, batch.candidate_mask)
+
+    assert not torch.allclose(values, altered_values)
+    assert not torch.allclose(logits[batch.candidate_mask], altered_logits[batch.candidate_mask])
+
+
+def test_public_history_attention_context_uses_public_history_tail() -> None:
+    torch.manual_seed(1235)
+    env = make_env(num_envs=2, max_candidates=32)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        public_history_context=True,
+        public_history_encoder="attention",
+        history_hidden=16,
+    )
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+    altered = batch.obs.clone()
+    altered[:, OBS_PUBLIC_HISTORY_START] = 1.0
+    altered[:, OBS_PUBLIC_HISTORY_START + 1] = 1.0
+    altered[:, OBS_PUBLIC_HISTORY_START + 1 + 4 + 52] = 1.0
+    altered_logits, altered_values = policy(altered, batch.candidate_ids, batch.candidate_mask)
+
+    assert not torch.allclose(values, altered_values)
+    assert not torch.allclose(logits[batch.candidate_mask], altered_logits[batch.candidate_mask])
+
+
+def test_public_history_and_card_set_context_produce_valid_masked_logits() -> None:
+    env = make_env(num_envs=2, max_candidates=32)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        dynamic_action_features=True,
+        public_history_context=True,
+        history_hidden=16,
+        card_set_context=True,
+        card_emb_dim=8,
+    )
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+
+    assert logits.shape == batch.candidate_ids.shape
+    assert values.shape == (2,)
+    assert torch.isfinite(logits[batch.candidate_mask]).all()
+    assert (logits[~batch.candidate_mask] < -1.0e8).all()
+
+
+def test_card_attention_context_produces_valid_masked_logits() -> None:
+    env = make_env(num_envs=2, max_candidates=32)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        dynamic_action_features=True,
+        card_set_context=True,
+        card_set_encoder="attention",
+        card_emb_dim=8,
+        card_attention_heads=4,
+    )
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+
+    assert logits.shape == batch.candidate_ids.shape
+    assert values.shape == (2,)
+    assert torch.isfinite(logits[batch.candidate_mask]).all()
+    assert (logits[~batch.candidate_mask] < -1.0e8).all()
+
+
+def test_card_attention_summary_uses_present_cards_and_handles_empty_sets() -> None:
+    torch.manual_seed(4321)
+    env = make_env(num_envs=1, max_candidates=32)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        card_set_context=True,
+        card_set_encoder="attention",
+        card_emb_dim=8,
+        card_attention_heads=4,
+    )
+    card_mask = torch.zeros(2, 52)
+    card_mask[0, 0] = 1.0
+    one_card = policy._card_set_summary(card_mask)
+    card_mask[0, 1] = 1.0
+    two_cards = policy._card_set_summary(card_mask)
+
+    assert not torch.allclose(one_card[0, :-1], two_cards[0, :-1])
+    assert torch.isclose(one_card[0, -1], torch.tensor(1.0 / 13.0))
+    assert torch.isclose(two_cards[0, -1], torch.tensor(2.0 / 13.0))
+    assert torch.all(one_card[1, :-1] == 0.0)
+    assert one_card[1, -1] == 0.0
+
+
+def test_card_attention_summary_handles_candidate_batch_shape() -> None:
+    env = make_env(num_envs=2, max_candidates=64)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        card_set_context=True,
+        card_set_encoder="attention",
+        card_emb_dim=8,
+        card_attention_heads=4,
+    )
+    candidate_card_masks = env.metadata.as_tensor("cpu")[batch.candidate_ids][..., :52].clamp(0.0, 1.0)
+
+    summaries = policy._card_set_summary(candidate_card_masks)
+
+    assert policy.card_attention_heads == 4
+    assert policy.card_attention_head_dim == 2
+    assert summaries.shape == (batch.num_envs, batch.candidate_ids.shape[1], 9)
+    assert torch.isfinite(summaries).all()
+
+
 def test_candidate_set_context_ignores_masked_candidate_ids() -> None:
     env = make_env(num_envs=2, max_candidates=64)
     batch = env.reset()
@@ -355,6 +549,91 @@ def test_candidate_set_context_ignores_masked_candidate_ids() -> None:
     assert torch.allclose(logits[batch.candidate_mask], changed_logits[batch.candidate_mask], atol=1e-6)
     assert torch.allclose(values, changed_values, atol=1e-6)
     assert (changed_logits[~batch.candidate_mask] < -1.0e8).all()
+
+
+def test_candidate_attention_context_ignores_masked_candidate_ids() -> None:
+    env = make_env(num_envs=2, max_candidates=64)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        candidate_set_encoder="attention",
+        candidate_attention_heads=4,
+    )
+
+    logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+    changed_candidate_ids = batch.candidate_ids.clone()
+    changed_candidate_ids[~batch.candidate_mask] = (changed_candidate_ids[~batch.candidate_mask] + 17) % env.num_actions
+    changed_logits, changed_values = policy(batch.obs, changed_candidate_ids, batch.candidate_mask)
+
+    assert torch.allclose(logits[batch.candidate_mask], changed_logits[batch.candidate_mask], atol=1e-6)
+    assert torch.allclose(values, changed_values, atol=1e-6)
+    assert (changed_logits[~batch.candidate_mask] < -1.0e8).all()
+
+
+def test_candidate_attention_context_uses_other_valid_candidates() -> None:
+    torch.manual_seed(5678)
+    env = make_env(num_envs=1, max_candidates=64)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        candidate_set_encoder="attention",
+        candidate_attention_heads=4,
+    )
+    action_h = torch.randn(1, 4, 32)
+    mask = torch.tensor([[True, True, True, False]])
+
+    base = policy._candidate_attention_context(action_h, mask)
+    changed_valid = action_h.clone()
+    changed_valid[:, 1] = changed_valid[:, 1] + 2.0
+    changed_valid_context = policy._candidate_attention_context(changed_valid, mask)
+    changed_masked = action_h.clone()
+    changed_masked[:, 3] = changed_masked[:, 3] + 100.0
+    changed_masked_context = policy._candidate_attention_context(changed_masked, mask)
+
+    assert not torch.allclose(base[:, 0], changed_valid_context[:, 0])
+    assert torch.allclose(base[:, :3], changed_masked_context[:, :3], atol=1e-6)
+    assert torch.all(changed_masked_context[:, 3] == 0.0)
+
+
+def test_candidate_attention_value_context_uses_contextualized_actions() -> None:
+    env = make_env(num_envs=2, max_candidates=64)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        candidate_set_encoder="attention",
+        candidate_attention_heads=4,
+    )
+
+    _logits, values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+
+    def patched_attention(action_h: torch.Tensor, candidate_mask: torch.Tensor) -> torch.Tensor:
+        return action_h + candidate_mask.unsqueeze(-1).float()
+
+    policy._candidate_attention_context = patched_attention
+    _patched_logits, patched_values = policy(batch.obs, batch.candidate_ids, batch.candidate_mask)
+
+    assert not torch.allclose(values, patched_values)
 
 
 def test_policy_action_selection_returns_legal_move_ids() -> None:
@@ -785,3 +1064,132 @@ def test_checkpoint_round_trip(tmp_path) -> None:
     assert path.name == "batch_000003.pt"
     assert payload["batch"] == 3
     assert payload["metrics"]["win_rate"] == 0.5
+
+
+def test_checkpoint_detects_public_history_attention_encoder(tmp_path) -> None:
+    env = make_env(num_envs=2, max_candidates=128)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        public_history_context=True,
+        public_history_encoder="attention",
+        history_hidden=16,
+    )
+    optimizer = torch.optim.Adam(policy.parameters(), lr=1e-3)
+
+    path = save_checkpoint(
+        checkpoint_dir=tmp_path,
+        batch=3,
+        policy=policy,
+        optimizer=optimizer,
+        config=Big2V2Config(public_history_context=True, public_history_encoder="attention"),
+        metrics={"win_rate": 0.5},
+    )
+
+    assert _checkpoint_uses_public_history_context(path, device="cpu")
+    assert _checkpoint_public_history_encoder(path, device="cpu") == "attention"
+
+
+def test_checkpoint_detects_candidate_set_attention_encoder(tmp_path) -> None:
+    env = make_env(num_envs=2, max_candidates=128)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        candidate_set_context=True,
+        candidate_set_encoder="attention",
+        candidate_attention_heads=4,
+    )
+    optimizer = torch.optim.Adam(policy.parameters(), lr=1e-3)
+
+    path = save_checkpoint(
+        checkpoint_dir=tmp_path,
+        batch=3,
+        policy=policy,
+        optimizer=optimizer,
+        config=Big2V2Config(candidate_set_context=True, candidate_set_encoder="attention"),
+        metrics={"win_rate": 0.5},
+    )
+
+    assert _checkpoint_uses_candidate_set_context(path, device="cpu")
+    assert _checkpoint_candidate_set_encoder(path, device="cpu") == "attention"
+
+
+def test_checkpoint_detects_card_set_attention_encoder(tmp_path) -> None:
+    env = make_env(num_envs=2, max_candidates=128)
+    batch = env.reset()
+    policy = Big2V2ActorCritic(
+        obs_dim=batch.obs_dim,
+        num_actions=env.num_actions,
+        move_features=env.metadata.as_tensor("cpu"),
+        obs_hidden=64,
+        action_emb_dim=16,
+        action_feature_hidden=16,
+        action_hidden=32,
+        card_set_context=True,
+        card_set_encoder="attention",
+        card_emb_dim=8,
+        card_attention_heads=4,
+    )
+    optimizer = torch.optim.Adam(policy.parameters(), lr=1e-3)
+
+    path = save_checkpoint(
+        checkpoint_dir=tmp_path,
+        batch=3,
+        policy=policy,
+        optimizer=optimizer,
+        config=Big2V2Config(card_set_context=True, card_set_encoder="attention", card_emb_dim=8),
+        metrics={"win_rate": 0.5},
+    )
+
+    assert _checkpoint_uses_card_set_context(path, device="cpu")
+    assert _checkpoint_card_set_encoder(path, device="cpu") == "attention"
+
+    payload = torch.load(path, map_location="cpu")
+    payload.pop("config")
+    legacy_path = tmp_path / "legacy_card_attention.pt"
+    torch.save(payload, legacy_path)
+
+    assert _checkpoint_uses_card_set_context(legacy_path, device="cpu")
+    assert _checkpoint_card_set_encoder(legacy_path, device="cpu") == "attention"
+
+
+def test_checkpoint_architecture_detection_prefers_saved_config(tmp_path) -> None:
+    env = make_env(num_envs=2, max_candidates=128)
+    batch = env.reset()
+    policy = make_policy(env, batch.obs_dim)
+    optimizer = torch.optim.Adam(policy.parameters(), lr=1e-3)
+
+    path = save_checkpoint(
+        checkpoint_dir=tmp_path,
+        batch=3,
+        policy=policy,
+        optimizer=optimizer,
+        config=Big2V2Config(
+            candidate_set_context=True,
+            candidate_set_encoder="attention",
+            public_history_context=True,
+            public_history_encoder="attention",
+            card_set_context=True,
+            card_set_encoder="attention",
+        ),
+        metrics={"win_rate": 0.5},
+    )
+
+    assert _checkpoint_uses_candidate_set_context(path, device="cpu")
+    assert _checkpoint_candidate_set_encoder(path, device="cpu") == "attention"
+    assert _checkpoint_uses_public_history_context(path, device="cpu")
+    assert _checkpoint_public_history_encoder(path, device="cpu") == "attention"
+    assert _checkpoint_uses_card_set_context(path, device="cpu")
+    assert _checkpoint_card_set_encoder(path, device="cpu") == "attention"

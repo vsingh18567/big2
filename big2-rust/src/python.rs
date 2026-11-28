@@ -3,7 +3,10 @@ use pyo3::prelude::*;
 
 use crate::rules::RulesConfig;
 use crate::vec_env::{Big2VecEnv, DEFAULT_MAX_CANDIDATES, VecEnvBatch};
-use crate::{MoveId, MoveMeta, OBS_DIM};
+use crate::{
+    MoveId, MoveMeta, OBS_DIM, OBS_PUBLIC_HISTORY_START, PUBLIC_HISTORY_LEN,
+    PUBLIC_HISTORY_SLOT_DIM,
+};
 
 const MOVE_KIND_COUNT: usize = 9;
 const MOVE_FEATURE_DIM: usize = 52 + MOVE_KIND_COUNT + 1 + 13 + 13 + 4 + 5;
@@ -170,6 +173,9 @@ fn append_move_features(features: &mut Vec<f32>, meta: &MoveMeta) {
 pub fn big2_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBig2VecEnv>()?;
     m.add("OBS_DIM", OBS_DIM)?;
+    m.add("OBS_PUBLIC_HISTORY_START", OBS_PUBLIC_HISTORY_START)?;
+    m.add("PUBLIC_HISTORY_LEN", PUBLIC_HISTORY_LEN)?;
+    m.add("PUBLIC_HISTORY_SLOT_DIM", PUBLIC_HISTORY_SLOT_DIM)?;
     m.add("DEFAULT_MAX_CANDIDATES", DEFAULT_MAX_CANDIDATES)?;
     Ok(())
 }

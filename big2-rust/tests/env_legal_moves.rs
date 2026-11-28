@@ -18,6 +18,7 @@ fn state_with_hands(hands: [u64; PLAYERS], current_player: u8) -> GameState {
         is_first_turn: true,
         done: false,
         rng_state: 1,
+        public_history: Vec::new(),
     }
 }
 

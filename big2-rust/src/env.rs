@@ -16,6 +16,14 @@ pub struct GameState {
     pub is_first_turn: bool,
     pub done: bool,
     pub rng_state: u64,
+    pub public_history: Vec<PublicAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublicAction {
+    pub actor: u8,
+    pub move_id: MoveId,
+    pub cleared_trick: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +89,7 @@ impl Big2Env {
             is_first_turn: true,
             done: false,
             rng_state: rng.state,
+            public_history: Vec::new(),
         };
     }
 
@@ -104,6 +113,7 @@ impl Big2Env {
         }
 
         let player = self.state.current_player as usize;
+        let mut cleared_trick = false;
         if action.kind == MoveKind::Pass {
             self.state.passed[player] = true;
             let active_passes = self.state.passed.iter().filter(|&&passed| passed).count();
@@ -111,6 +121,7 @@ impl Big2Env {
                 self.state.last_move_id = None;
                 self.state.last_actor = None;
                 self.state.passed = [false; PLAYERS];
+                cleared_trick = true;
             }
         } else {
             self.state.hands[player] &= !action.mask;
@@ -127,6 +138,11 @@ impl Big2Env {
                 }
             }
         }
+        self.state.public_history.push(PublicAction {
+            actor: player as u8,
+            move_id: action_id,
+            cleared_trick,
+        });
 
         if !self.state.done {
             self.state.current_player = ((self.state.current_player as usize + 1) % PLAYERS) as u8;
@@ -206,6 +222,7 @@ fn empty_state(seed: u64) -> GameState {
         is_first_turn: true,
         done: false,
         rng_state: seed,
+        public_history: Vec::new(),
     }
 }
 

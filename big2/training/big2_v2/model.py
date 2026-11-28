@@ -22,6 +22,10 @@ OBS_LAST_MOVE_PRIMARY_RANK = 114
 OBS_LAST_MOVE_HIGH_SUIT_START = 116
 OBS_LAST_MOVE_HIGH_SUIT_END = 120
 OBS_FREE_LEAD = 128
+OBS_PUBLIC_HISTORY_START = 135
+PUBLIC_HISTORY_LEN = 16
+PUBLIC_HISTORY_SLOT_DIM = 74
+OBS_PUBLIC_HISTORY_END = OBS_PUBLIC_HISTORY_START + PUBLIC_HISTORY_LEN * PUBLIC_HISTORY_SLOT_DIM
 DYNAMIC_ACTION_FEATURE_DIM = 110
 
 
@@ -48,25 +52,104 @@ class Big2V2ActorCritic(nn.Module):
         action_feature_hidden: int = 128,
         action_hidden: int = 256,
         candidate_set_context: bool = False,
+        candidate_set_encoder: str = "summary",
+        candidate_attention_heads: int = 4,
         dynamic_action_features: bool = False,
+        public_history_context: bool = False,
+        public_history_encoder: str = "gru",
+        history_hidden: int = 128,
+        card_set_context: bool = False,
+        card_set_encoder: str = "summary",
+        card_emb_dim: int = 64,
+        card_attention_heads: int = 4,
     ):
         super().__init__()
         self.obs_dim = obs_dim
         self.num_actions = num_actions
         self.candidate_set_context = candidate_set_context
+        self.candidate_set_encoder = candidate_set_encoder
         self.dynamic_action_features = dynamic_action_features
+        self.public_history_context = public_history_context
+        self.public_history_encoder = public_history_encoder
+        self.card_set_context = card_set_context
+        self.card_set_encoder = card_set_encoder
+        self.card_emb_dim = card_emb_dim
+        self.card_attention_heads = card_attention_heads
+        self.base_obs_dim = OBS_PUBLIC_HISTORY_START if obs_dim >= OBS_PUBLIC_HISTORY_END else obs_dim
+        if candidate_set_context and candidate_set_encoder not in {"summary", "attention"}:
+            raise ValueError(f"Unknown candidate set encoder: {candidate_set_encoder}")
+        if (
+            candidate_set_context
+            and candidate_set_encoder == "attention"
+            and action_hidden % candidate_attention_heads != 0
+        ):
+            raise ValueError(
+                f"candidate_attention_heads={candidate_attention_heads} must divide action_hidden={action_hidden}"
+            )
+        if public_history_context and public_history_encoder not in {"gru", "attention"}:
+            raise ValueError(f"Unknown public history encoder: {public_history_encoder}")
+        if card_set_context and card_set_encoder not in {"summary", "attention"}:
+            raise ValueError(f"Unknown card set encoder: {card_set_encoder}")
+        if card_set_context and card_set_encoder == "attention" and card_emb_dim % card_attention_heads != 0:
+            raise ValueError(f"card_attention_heads={card_attention_heads} must divide card_emb_dim={card_emb_dim}")
 
         self.register_buffer("move_features", move_features.float())
         move_feature_dim = int(move_features.shape[1])
 
         self.state_encoder = nn.Sequential(
-            nn.Linear(obs_dim, obs_hidden),
+            nn.Linear(self.base_obs_dim, obs_hidden),
             nn.ReLU(),
             nn.LayerNorm(obs_hidden),
             nn.Linear(obs_hidden, obs_hidden),
             nn.ReLU(),
             nn.LayerNorm(obs_hidden),
         )
+        if public_history_context and public_history_encoder == "gru":
+            self.history_encoder = nn.GRU(
+                input_size=PUBLIC_HISTORY_SLOT_DIM,
+                hidden_size=history_hidden,
+                batch_first=True,
+            )
+        if public_history_context and public_history_encoder == "attention":
+            self.history_input_projection = nn.Sequential(
+                nn.Linear(PUBLIC_HISTORY_SLOT_DIM, history_hidden),
+                nn.ReLU(),
+                nn.LayerNorm(history_hidden),
+            )
+            self.history_position_embedding = nn.Embedding(PUBLIC_HISTORY_LEN, history_hidden)
+            self.history_attention_query = nn.Parameter(torch.empty(history_hidden))
+            nn.init.normal_(self.history_attention_query, std=history_hidden**-0.5)
+            self.history_attention_scale = history_hidden**-0.5
+        if public_history_context:
+            self.history_projection = nn.Sequential(
+                nn.Linear(history_hidden, obs_hidden),
+                nn.ReLU(),
+                nn.LayerNorm(obs_hidden),
+            )
+        if card_set_context:
+            self.card_embedding = nn.Embedding(52, card_emb_dim)
+            card_summary_dim = card_emb_dim + 1
+            if card_set_encoder == "attention":
+                self.card_attention_query_projection = nn.Sequential(
+                    nn.Linear(card_emb_dim, card_emb_dim),
+                    nn.ReLU(),
+                    nn.LayerNorm(card_emb_dim),
+                )
+                self.card_attention_key_projection = nn.Linear(card_emb_dim, card_emb_dim, bias=False)
+                self.card_attention_value_projection = nn.Linear(card_emb_dim, card_emb_dim)
+                self.card_attention_output_norm = nn.LayerNorm(card_emb_dim)
+                self.card_attention_head_dim = card_emb_dim // card_attention_heads
+                self.card_attention_scale = self.card_attention_head_dim**-0.5
+            self.state_card_projection = nn.Sequential(
+                nn.Linear(card_summary_dim * 2, obs_hidden),
+                nn.ReLU(),
+                nn.LayerNorm(obs_hidden),
+            )
+            self.action_card_projection = nn.Sequential(
+                nn.Linear(card_summary_dim * 2, action_feature_hidden),
+                nn.ReLU(),
+                nn.LayerNorm(action_feature_hidden),
+            )
         self.move_id_embedding = nn.Embedding(num_actions, action_emb_dim)
         self.move_feature_encoder = nn.Sequential(
             nn.Linear(move_feature_dim, action_feature_hidden),
@@ -74,6 +157,8 @@ class Big2V2ActorCritic(nn.Module):
             nn.LayerNorm(action_feature_hidden),
         )
         action_input_dim = action_emb_dim + action_feature_hidden
+        if card_set_context:
+            action_input_dim += action_feature_hidden
         if dynamic_action_features:
             self.candidate_outcome_encoder = nn.Sequential(
                 nn.Linear(DYNAMIC_ACTION_FEATURE_DIM, action_feature_hidden),
@@ -110,6 +195,19 @@ class Big2V2ActorCritic(nn.Module):
                 nn.LayerNorm(obs_hidden),
                 nn.Linear(obs_hidden, obs_hidden),
             )
+            if candidate_set_encoder == "attention":
+                self.candidate_self_attention = nn.MultiheadAttention(
+                    embed_dim=action_hidden,
+                    num_heads=candidate_attention_heads,
+                    batch_first=True,
+                )
+                self.candidate_attention_norm = nn.LayerNorm(action_hidden)
+                self.candidate_attention_ff = nn.Sequential(
+                    nn.Linear(action_hidden, action_hidden * 2),
+                    nn.ReLU(),
+                    nn.Linear(action_hidden * 2, action_hidden),
+                )
+                self.candidate_attention_ff_norm = nn.LayerNorm(action_hidden)
         self.value_head = nn.Sequential(
             nn.Linear(obs_hidden, obs_hidden),
             nn.ReLU(),
@@ -122,7 +220,14 @@ class Big2V2ActorCritic(nn.Module):
         candidate_ids: torch.Tensor,
         candidate_mask: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        state_h = self.state_encoder(obs.float())
+        obs_float = obs.float()
+        state_h = self.state_encoder(obs_float[:, : self.base_obs_dim])
+        if self.card_set_context:
+            own_cards = self._card_set_summary(obs_float[:, OWN_HAND_START:OWN_HAND_END])
+            played_cards = self._card_set_summary(obs_float[:, 52:104])
+            state_h = state_h + self.state_card_projection(torch.cat([own_cards, played_cards], dim=-1))
+        if self.public_history_context:
+            state_h = state_h + self._public_history_summary(obs_float)
         values = self.value_head(state_h).squeeze(-1)
 
         safe_ids = candidate_ids.clamp_min(0)
@@ -130,9 +235,16 @@ class Big2V2ActorCritic(nn.Module):
         id_emb = self.move_id_embedding(safe_ids)
         feature_emb = self.move_feature_encoder(selected_move_features)
         action_inputs = [id_emb, feature_emb]
+        if self.card_set_context:
+            own_hand = obs_float[:, OWN_HAND_START:OWN_HAND_END].unsqueeze(1)
+            move_mask = selected_move_features[..., MOVE_CARD_MASK_START:MOVE_CARD_MASK_END].clamp(0.0, 1.0)
+            remaining = (own_hand * (1.0 - move_mask)).clamp(0.0, 1.0)
+            move_cards = self._card_set_summary(move_mask)
+            remaining_cards = self._card_set_summary(remaining)
+            action_inputs.append(self.action_card_projection(torch.cat([move_cards, remaining_cards], dim=-1)))
         if self.dynamic_action_features:
             candidate_outcome_features = self._candidate_outcome_features(
-                obs.float(),
+                obs_float,
                 selected_move_features,
                 candidate_mask,
             )
@@ -140,6 +252,8 @@ class Big2V2ActorCritic(nn.Module):
         action_h = self.action_projection(torch.cat(action_inputs, dim=-1))
 
         if self.candidate_set_context:
+            if self.candidate_set_encoder == "attention":
+                action_h = self._candidate_attention_context(action_h, candidate_mask)
             candidate_summary = self._candidate_set_summary(action_h, candidate_mask)
             state_action_base = self.state_to_action(state_h)
             state_action_h = state_action_base + self.candidate_context_projection(candidate_summary)
@@ -149,6 +263,76 @@ class Big2V2ActorCritic(nn.Module):
         logits = (state_action_h.unsqueeze(1) * action_h).sum(dim=-1) / (action_h.shape[-1] ** 0.5)
         logits = logits.masked_fill(~candidate_mask, -1.0e9)
         return logits, values
+
+    def _public_history_summary(self, obs: torch.Tensor) -> torch.Tensor:
+        if obs.shape[1] < OBS_PUBLIC_HISTORY_END:
+            return torch.zeros(
+                (obs.shape[0], self.history_projection[0].out_features),
+                dtype=obs.dtype,
+                device=obs.device,
+            )
+        history = obs[:, OBS_PUBLIC_HISTORY_START:OBS_PUBLIC_HISTORY_END].view(
+            obs.shape[0],
+            PUBLIC_HISTORY_LEN,
+            PUBLIC_HISTORY_SLOT_DIM,
+        )
+        presence = history[..., 0:1]
+        if self.public_history_encoder == "gru":
+            encoded, _hidden = self.history_encoder(history)
+        else:
+            positions = torch.arange(PUBLIC_HISTORY_LEN, device=obs.device).unsqueeze(0)
+            encoded = self.history_input_projection(history) + self.history_position_embedding(positions)
+            present = presence.squeeze(-1) > 0.0
+            attention_logits = (
+                encoded * self.history_attention_query.view(1, 1, -1)
+            ).sum(dim=-1) * self.history_attention_scale
+            attention_logits = attention_logits.masked_fill(~present, -1.0e9)
+            weights = torch.softmax(attention_logits, dim=1).unsqueeze(-1)
+            pooled = (encoded * weights).sum(dim=1)
+            pooled = torch.where(presence.sum(dim=1) > 0.0, pooled, torch.zeros_like(pooled))
+            return self.history_projection(pooled)
+        count = presence.sum(dim=1).clamp_min(1.0)
+        pooled = (encoded * presence).sum(dim=1) / count
+        pooled = torch.where(presence.sum(dim=1) > 0.0, pooled, torch.zeros_like(pooled))
+        return self.history_projection(pooled)
+
+    def _card_set_summary(self, card_mask: torch.Tensor) -> torch.Tensor:
+        mask = card_mask.float().clamp(0.0, 1.0)
+        count = mask.sum(dim=-1, keepdim=True)
+        summed = mask @ self.card_embedding.weight
+        mean = summed / count.clamp_min(1.0)
+        if self.card_set_encoder == "attention":
+            mean = self._card_attention_mean(mask, count, mean)
+        mean = torch.where(count > 0.0, mean, torch.zeros_like(mean))
+        return torch.cat([mean, (count / 13.0).clamp_max(1.0)], dim=-1)
+
+    def _card_attention_mean(self, mask: torch.Tensor, count: torch.Tensor, base_mean: torch.Tensor) -> torch.Tensor:
+        leading_shape = mask.shape[:-1]
+        flat_mask = mask.reshape(-1, 52)
+        flat_mean = base_mean.reshape(-1, self.card_emb_dim)
+        query = self.card_attention_query_projection(flat_mean).view(
+            flat_mean.shape[0],
+            self.card_attention_heads,
+            self.card_attention_head_dim,
+        )
+        keys = self.card_attention_key_projection(self.card_embedding.weight).view(
+            52,
+            self.card_attention_heads,
+            self.card_attention_head_dim,
+        )
+        values = self.card_attention_value_projection(self.card_embedding.weight).view(
+            52,
+            self.card_attention_heads,
+            self.card_attention_head_dim,
+        )
+        scores = torch.einsum("bhd,chd->bhc", query, keys) * self.card_attention_scale
+        scores = scores.masked_fill(flat_mask.unsqueeze(1) <= 0.0, -1.0e9)
+        weights = torch.softmax(scores, dim=-1)
+        attended = torch.einsum("bhc,chd->bhd", weights, values).reshape(flat_mean.shape[0], self.card_emb_dim)
+        flat_count = count.reshape(-1, 1)
+        mean = self.card_attention_output_norm(flat_mean + attended)
+        mean = torch.where(flat_count > 0.0, mean, torch.zeros_like(mean))
+        return mean.reshape(*leading_shape, self.card_emb_dim)
 
     def _candidate_outcome_features(
         self,
@@ -266,8 +450,14 @@ class Big2V2ActorCritic(nn.Module):
         sole_non_pass = is_non_pass * (non_pass_count == 1.0).float()
 
         selected_strength = (move_kind_idx / 8.0) + move_primary_rank + (move_high_suit * 0.125)
-        strength_masked_min = selected_strength.masked_fill(valid_non_pass <= 0.0, torch.finfo(selected_strength.dtype).max)
-        strength_masked_max = selected_strength.masked_fill(valid_non_pass <= 0.0, torch.finfo(selected_strength.dtype).min)
+        strength_masked_min = selected_strength.masked_fill(
+            valid_non_pass <= 0.0,
+            torch.finfo(selected_strength.dtype).max,
+        )
+        strength_masked_max = selected_strength.masked_fill(
+            valid_non_pass <= 0.0,
+            torch.finfo(selected_strength.dtype).min,
+        )
         min_strength = strength_masked_min.min(dim=1, keepdim=True).values
         max_strength = strength_masked_max.max(dim=1, keepdim=True).values
         strength_sum = (selected_strength * valid_non_pass).sum(dim=1, keepdim=True)
@@ -324,6 +514,25 @@ class Big2V2ActorCritic(nn.Module):
         max_values = masked_for_max.max(dim=1).values
         max_values = torch.where(torch.isfinite(max_values), max_values, torch.zeros_like(max_values))
         return torch.cat([mean, max_values], dim=-1)
+
+    def _candidate_attention_context(self, action_h: torch.Tensor, candidate_mask: torch.Tensor) -> torch.Tensor:
+        mask = candidate_mask.unsqueeze(-1)
+        attention_input = action_h.masked_fill(~mask, 0.0)
+        key_padding_mask = ~candidate_mask
+        all_masked = key_padding_mask.all(dim=1)
+        if all_masked.any():
+            key_padding_mask = key_padding_mask.clone()
+            key_padding_mask[all_masked, 0] = False
+        attended, _weights = self.candidate_self_attention(
+            attention_input,
+            attention_input,
+            attention_input,
+            key_padding_mask=key_padding_mask,
+            need_weights=False,
+        )
+        candidate_h = self.candidate_attention_norm(action_h + attended.masked_fill(~mask, 0.0))
+        candidate_h = self.candidate_attention_ff_norm(candidate_h + self.candidate_attention_ff(candidate_h))
+        return candidate_h.masked_fill(~mask, 0.0)
 
     def distribution(
         self,

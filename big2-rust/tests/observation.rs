@@ -3,9 +3,10 @@ use big2_rust::observation::{
     OBS_CARDS_PLAYED_START, OBS_CARDS_REMAINING_START, OBS_DIM, OBS_FIRST_TURN, OBS_FREE_LEAD,
     OBS_LAST_ACTOR_REL_START, OBS_LAST_MOVE_HIGH_SUIT_START, OBS_LAST_MOVE_KIND_START,
     OBS_LAST_MOVE_NUM_CARDS, OBS_LAST_MOVE_PRIMARY_RANK, OBS_LAST_MOVE_SECONDARY_RANK,
-    OBS_OWN_HAND_START, OBS_PASSED_START, observe_current_player, observe_player,
+    OBS_OWN_HAND_START, OBS_PASSED_START, OBS_PUBLIC_HISTORY_START, PUBLIC_HISTORY_SLOT_DIM,
+    observe_current_player, observe_player,
 };
-use big2_rust::{ActionCatalog, GameState, MoveKind};
+use big2_rust::{ActionCatalog, GameState, MoveKind, PublicAction};
 
 fn state_with_hands(hands: [u64; PLAYERS], current_player: u8) -> GameState {
     let mut cards_remaining = [0u8; PLAYERS];
@@ -24,6 +25,7 @@ fn state_with_hands(hands: [u64; PLAYERS], current_player: u8) -> GameState {
         is_first_turn: true,
         done: false,
         rng_state: 1,
+        public_history: Vec::new(),
     }
 }
 
@@ -165,4 +167,45 @@ fn observation_does_not_encode_opponent_hands_as_own_hand() {
     assert_eq!(obs.features[OBS_OWN_HAND_START + 8], 0.0);
     assert_eq!(obs.features[OBS_OWN_HAND_START + 12], 0.0);
     assert_eq!(state.hands[1] & card_bit(4), card_bit(4));
+}
+
+#[test]
+fn observation_encodes_recent_public_history_from_player_perspective() {
+    let catalog = ActionCatalog::new();
+    let pair = move_for(&catalog, &[4, 7]);
+    let mut state = state_with_hands([mask_from_cards(&[0]), 0, 0, 0], 2);
+    state.public_history = vec![
+        PublicAction {
+            actor: 1,
+            move_id: pair,
+            cleared_trick: false,
+        },
+        PublicAction {
+            actor: 3,
+            move_id: 0,
+            cleared_trick: true,
+        },
+    ];
+
+    let obs = observe_current_player(&state, &catalog);
+    let first_slot = OBS_PUBLIC_HISTORY_START + 14 * PUBLIC_HISTORY_SLOT_DIM;
+    let second_slot = OBS_PUBLIC_HISTORY_START + 15 * PUBLIC_HISTORY_SLOT_DIM;
+
+    assert_eq!(obs.features[first_slot], 1.0);
+    assert_eq!(obs.features[first_slot + 1 + 3], 1.0);
+    assert_eq!(obs.features[first_slot + 1 + PLAYERS + 4], 1.0);
+    assert_eq!(obs.features[first_slot + 1 + PLAYERS + 7], 1.0);
+    assert_eq!(
+        obs.features[first_slot + 1 + PLAYERS + 52 + MoveKind::Pair as usize],
+        1.0
+    );
+    assert_eq!(obs.features[first_slot + PUBLIC_HISTORY_SLOT_DIM - 1], 0.0);
+
+    assert_eq!(obs.features[second_slot], 1.0);
+    assert_eq!(obs.features[second_slot + 1 + 1], 1.0);
+    assert_eq!(
+        obs.features[second_slot + 1 + PLAYERS + 52 + MoveKind::Pass as usize],
+        1.0
+    );
+    assert_eq!(obs.features[second_slot + PUBLIC_HISTORY_SLOT_DIM - 1], 1.0);
 }

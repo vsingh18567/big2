@@ -310,18 +310,22 @@ def collect_rollout(
     latest_learner_records: dict[tuple[int, int], Big2V2RolloutRecord] = {}
     for _ in range(steps):
         buffer.observe_candidate_counts(batch)
-        action_ids = torch.zeros(batch.num_envs, dtype=torch.long, device=batch.obs.device)
-        pending_records: dict[int, Big2V2RolloutRecord] = {}
+        action_ids = [0 for _ in range(batch.num_envs)]
         learner_indices: list[int] = []
         checkpoint_indices: dict[int, list[int]] = defaultdict(list)
 
         valid_rows = batch.candidate_mask.any(dim=1)
+        done_cpu = batch.done.detach().cpu().tolist()
+        valid_rows_cpu = valid_rows.detach().cpu().tolist()
+        current_player_cpu = batch.current_player.detach().cpu().tolist()
+        candidate_ids_cpu_all = batch.candidate_ids.detach().cpu()
+        candidate_mask_cpu_all = batch.candidate_mask.detach().cpu()
+        obs_cpu_all = batch.obs.detach().cpu()
         for env_idx in range(batch.num_envs):
-            if bool(batch.done[env_idx].item()) or not bool(valid_rows[env_idx].item()):
-                action_ids[env_idx] = 0
+            if bool(done_cpu[env_idx]) or not bool(valid_rows_cpu[env_idx]):
                 continue
 
-            player = int(batch.current_player[env_idx].item())
+            player = int(current_player_cpu[env_idx])
             controller = _controller_for_turn(
                 state=rollout_state,
                 env_idx=env_idx,
@@ -338,22 +342,25 @@ def collect_rollout(
                 checkpoint_idx = rng.randrange(len(checkpoint_policies))
                 checkpoint_indices[checkpoint_idx].append(env_idx)
             elif controller == "random":
-                slot = random_slot(batch.candidate_mask[env_idx], rng)
-                action_ids[env_idx] = batch.candidate_ids[env_idx, slot]
-                buffer.observe_action("random", int(action_ids[env_idx].item()), env.metadata)
+                slot = random_slot(candidate_mask_cpu_all[env_idx], rng)
+                move_id = int(candidate_ids_cpu_all[env_idx, slot].item())
+                action_ids[env_idx] = move_id
+                buffer.observe_action("random", move_id, env.metadata)
             elif controller == "greedy":
-                slot = greedy_slot(batch.candidate_ids[env_idx], batch.candidate_mask[env_idx], env.metadata)
-                action_ids[env_idx] = batch.candidate_ids[env_idx, slot]
-                buffer.observe_action("greedy", int(action_ids[env_idx].item()), env.metadata)
+                slot = greedy_slot(candidate_ids_cpu_all[env_idx], candidate_mask_cpu_all[env_idx], env.metadata)
+                move_id = int(candidate_ids_cpu_all[env_idx, slot].item())
+                action_ids[env_idx] = move_id
+                buffer.observe_action("greedy", move_id, env.metadata)
             elif controller == "smart":
                 slot = smart_slot(
-                    batch.obs[env_idx],
-                    batch.candidate_ids[env_idx],
-                    batch.candidate_mask[env_idx],
+                    obs_cpu_all[env_idx],
+                    candidate_ids_cpu_all[env_idx],
+                    candidate_mask_cpu_all[env_idx],
                     env.metadata,
                 )
-                action_ids[env_idx] = batch.candidate_ids[env_idx, slot]
-                buffer.observe_action("smart", int(action_ids[env_idx].item()), env.metadata)
+                move_id = int(candidate_ids_cpu_all[env_idx, slot].item())
+                action_ids[env_idx] = move_id
+                buffer.observe_action("smart", move_id, env.metadata)
             else:
                 raise ValueError(f"Unknown controller: {controller}")
 
@@ -365,25 +372,36 @@ def collect_rollout(
                 batch.candidate_mask[idx],
                 sample=True,
             )
-            action_ids[idx] = selection.move_ids
+            obs_cpu = batch.obs[idx].detach().cpu()
+            candidate_ids_cpu = batch.candidate_ids[idx].detach().cpu()
+            candidate_mask_cpu = batch.candidate_mask[idx].detach().cpu()
+            learner_current_player_cpu = batch.current_player[idx].detach().cpu().tolist()
+            slots_cpu = selection.slots.detach().cpu()
+            move_ids_cpu = selection.move_ids.detach().cpu()
+            old_logprobs_cpu = selection.logprobs.detach().cpu()
+            values_cpu = selection.values.detach().cpu()
+            entropy_cpu = selection.entropy.detach().cpu().tolist()
+            candidate_counts_cpu = candidate_mask_cpu.sum(dim=1).tolist()
             for local_idx, env_idx in enumerate(learner_indices):
-                move_id = int(selection.move_ids[local_idx].item())
-                pending_records[env_idx] = Big2V2RolloutRecord(
+                move_id = int(move_ids_cpu[local_idx].item())
+                action_ids[env_idx] = move_id
+                record = Big2V2RolloutRecord(
                     env_index=env_idx,
-                    player=int(batch.current_player[env_idx].item()),
-                    obs=batch.obs[env_idx].detach().cpu(),
-                    candidate_ids=batch.candidate_ids[env_idx].detach().cpu(),
-                    candidate_mask=batch.candidate_mask[env_idx].detach().cpu(),
-                    slot=selection.slots[local_idx].detach().cpu(),
-                    move_id=selection.move_ids[local_idx].detach().cpu(),
-                    old_logprob=selection.logprobs[local_idx].detach().cpu(),
-                    value=selection.values[local_idx].detach().cpu(),
+                    player=int(learner_current_player_cpu[local_idx]),
+                    obs=obs_cpu[local_idx],
+                    candidate_ids=candidate_ids_cpu[local_idx],
+                    candidate_mask=candidate_mask_cpu[local_idx],
+                    slot=slots_cpu[local_idx],
+                    move_id=move_ids_cpu[local_idx],
+                    old_logprob=old_logprobs_cpu[local_idx],
+                    value=values_cpu[local_idx],
                     reward=0.0,
                     done=False,
                 )
+                buffer.append(record)
+                latest_learner_records[(env_idx, record.player)] = record
                 buffer.observe_action("learner", move_id, env.metadata)
-                candidate_count = int(batch.candidate_mask[env_idx].sum().item())
-                buffer.observe_learner_entropy(candidate_count, float(selection.entropy[local_idx].item()))
+                buffer.observe_learner_entropy(int(candidate_counts_cpu[local_idx]), float(entropy_cpu[local_idx]))
 
         for checkpoint_idx, env_indices in checkpoint_indices.items():
             idx = torch.tensor(env_indices, dtype=torch.long, device=batch.obs.device)
@@ -393,35 +411,18 @@ def collect_rollout(
                 batch.candidate_mask[idx],
                 sample=True,
             )
-            action_ids[idx] = selection.move_ids
-            for local_idx in range(len(env_indices)):
-                buffer.observe_action("checkpoint", int(selection.move_ids[local_idx].item()), env.metadata)
+            move_ids_cpu = selection.move_ids.detach().cpu()
+            for local_idx, env_idx in enumerate(env_indices):
+                move_id = int(move_ids_cpu[local_idx].item())
+                action_ids[env_idx] = move_id
+                buffer.observe_action("checkpoint", move_id, env.metadata)
 
         next_batch = env.step(action_ids)
         done_indices = torch.nonzero(next_batch.done, as_tuple=False).flatten().detach().cpu().tolist()
         for env_idx in range(batch.num_envs):
-            if bool(batch.done[env_idx].item()) or not bool(valid_rows[env_idx].item()):
+            if bool(done_cpu[env_idx]) or not bool(valid_rows_cpu[env_idx]):
                 continue
             rollout_state.episode_step_counts[env_idx] += 1
-        for record in pending_records.values():
-            player = record.player
-            reward = record.reward
-            buffer.append(
-                Big2V2RolloutRecord(
-                    env_index=record.env_index,
-                    player=record.player,
-                    obs=record.obs,
-                    candidate_ids=record.candidate_ids,
-                    candidate_mask=record.candidate_mask,
-                    slot=record.slot,
-                    move_id=record.move_id,
-                    old_logprob=record.old_logprob,
-                    value=record.value,
-                    reward=reward,
-                    done=False,
-                )
-            )
-            latest_learner_records[(record.env_index, record.player)] = buffer.records[-1]
 
         if done_indices:
             for env_idx in done_indices:

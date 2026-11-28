@@ -22,6 +22,7 @@ fn state_with_hands(hands: [u64; PLAYERS], current_player: u8) -> GameState {
         is_first_turn: true,
         done: false,
         rng_state: 1,
+        public_history: Vec::new(),
     }
 }
 
@@ -146,6 +147,44 @@ fn step_rejects_action_that_is_not_legal_for_current_state() {
         env.step(illegal_opening_move, &catalog),
         Err(StepError::IllegalMove(illegal_opening_move))
     );
+}
+
+#[test]
+fn step_records_public_history_and_trick_clearing_passes() {
+    let catalog = ActionCatalog::new();
+    let previous = catalog.move_id_for_mask(mask_from_cards(&[0])).unwrap();
+    let mut state = state_with_hands(
+        [
+            0,
+            mask_from_cards(&[4]),
+            mask_from_cards(&[8]),
+            mask_from_cards(&[12]),
+        ],
+        1,
+    );
+    state.is_first_turn = false;
+    state.last_move_id = Some(previous);
+    state.last_actor = Some(0);
+    let mut env = Big2Env {
+        state,
+        rules: RulesConfig::default(),
+    };
+
+    env.step(0, &catalog).unwrap();
+    env.step(0, &catalog).unwrap();
+    env.step(0, &catalog).unwrap();
+
+    assert_eq!(env.state.public_history.len(), 3);
+    assert_eq!(env.state.public_history[0].actor, 1);
+    assert_eq!(env.state.public_history[0].move_id, 0);
+    assert!(!env.state.public_history[0].cleared_trick);
+    assert_eq!(env.state.public_history[1].actor, 2);
+    assert!(!env.state.public_history[1].cleared_trick);
+    assert_eq!(env.state.public_history[2].actor, 3);
+    assert!(env.state.public_history[2].cleared_trick);
+    assert!(env.state.last_move_id.is_none());
+    assert!(env.state.last_actor.is_none());
+    assert_eq!(env.state.passed, [false; PLAYERS]);
 }
 
 #[test]

@@ -8,6 +8,9 @@ EntropyScheduleMode = Literal["constant", "linear"]
 CurriculumMode = Literal["off", "smart_greedy"]
 ControllerAssignmentMode = Literal["turn", "episode_seat", "single_learner", "single_learner_uniform", "table_profile"]
 TerminalRewardMode = Literal["card_fraction", "win_loss"]
+CandidateSetEncoderMode = Literal["summary", "attention"]
+CardSetEncoderMode = Literal["summary", "attention"]
+PublicHistoryEncoderMode = Literal["gru", "attention"]
 
 
 @dataclass
@@ -60,7 +63,16 @@ class Big2V2Config:
     action_feature_hidden: int = 128
     action_hidden: int = 256
     candidate_set_context: bool = True
+    candidate_set_encoder: CandidateSetEncoderMode = "summary"
+    candidate_attention_heads: int = 4
     dynamic_action_features: bool = True
+    public_history_context: bool = False
+    public_history_encoder: PublicHistoryEncoderMode = "gru"
+    history_hidden: int = 128
+    card_set_context: bool = False
+    card_set_encoder: CardSetEncoderMode = "summary"
+    card_emb_dim: int = 64
+    card_attention_heads: int = 4
 
     ppo_epochs: int = 2
     mini_batch_size: int = 512
@@ -82,6 +94,7 @@ class Big2V2Config:
     controller_assignment: ControllerAssignmentMode = "table_profile"
     curriculum: CurriculumMode = "off"
     device: str = "cpu"
+    update_device: str | None = None
 
     checkpoint_dir: str = "big2_v2_checkpoints"
     init_checkpoint: str | None = None
