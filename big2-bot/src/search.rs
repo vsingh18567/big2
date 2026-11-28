@@ -211,6 +211,7 @@ impl SearchAgent {
 
 impl Agent for SearchAgent {
     fn act(&mut self, info: &Info, hist: &[Action], legal: &[u32], rng: &mut Rng) -> u32 {
+        self.last_stats.clear();
         if legal.len() == 1 {
             return legal[0];
         }
@@ -358,8 +359,12 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
 }
 
 pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> Box<dyn Agent> {
+    Box::new(build_search_agent(parts, cache, spec))
+}
+
+pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> SearchAgent {
     let (cfg, net, rollnet) = parse_search_config(&parts.join(":"));
     let model = cache.get(&net);
     let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
-    Box::new(SearchAgent { root: NetEval::new(model), roll_model, cfg, label: spec.to_string(), last_stats: Vec::new() })
+    SearchAgent { root: NetEval::new(model), roll_model, cfg, label: spec.to_string(), last_stats: Vec::new() }
 }

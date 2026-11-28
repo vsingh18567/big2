@@ -38,6 +38,12 @@ pub struct Traj {
     pub ret: Vec<f32>,
     pub seat: Vec<u8>,
     pub game: Vec<u32>,
+    /// Hidden hands of the other players (relative 1..3) for a privileged critic: [n x 156].
+    pub others: Vec<u8>,
+    /// Index of the same seat's next decision in this game (u32::MAX if last).
+    pub next_idx: Vec<u32>,
+    /// Terminal reward of the deciding seat.
+    pub reward: Vec<f32>,
     // Per-game stats.
     pub games: u32,
     pub learner_wins: f32,
@@ -61,6 +67,10 @@ impl Traj {
         self.ret.append(&mut o.ret);
         self.seat.append(&mut o.seat);
         self.game.extend(o.game.iter().map(|g| g + game_off));
+        let dec_off = self.reward.len() as u32;
+        self.others.append(&mut o.others);
+        self.next_idx.extend(o.next_idx.iter().map(|&x| if x == u32::MAX { x } else { x + dec_off }));
+        self.reward.append(&mut o.reward);
         self.games += o.games;
         self.learner_wins += o.learner_wins;
         self.learner_games += o.learner_games;
@@ -115,6 +125,7 @@ fn worker(model: Arc<Model>, cache: ModelCache, cfg: &SelfPlayConfig, games: usi
         }
         hist.clear();
         let start_dec = tr.chosen.len();
+        let mut last_dec = [u32::MAX; 4];
         while !g.done {
             g.legal_moves(&mut legal);
             let p = g.turn as usize;
@@ -134,6 +145,18 @@ fn worker(model: Arc<Model>, cache: ModelCache, cfg: &SelfPlayConfig, games: usi
                 tr.value.push(v);
                 tr.seat.push(p as u8);
                 tr.game.push(gi as u32);
+                for rel in 1..4 {
+                    let h = g.hands[(p + rel) % 4];
+                    for c in 0..52 {
+                        tr.others.push(((h >> c) & 1) as u8);
+                    }
+                }
+                let di = (tr.chosen.len() - 1) as u32;
+                if last_dec[p] != u32::MAX {
+                    tr.next_idx[last_dec[p] as usize] = di;
+                }
+                tr.next_idx.push(u32::MAX);
+                last_dec[p] = di;
                 legal[idx]
             } else {
                 let info = g.info();
@@ -154,6 +177,9 @@ fn worker(model: Arc<Model>, cache: ModelCache, cfg: &SelfPlayConfig, games: usi
         }
         let n_new = tr.chosen.len() - start_dec;
         tr.adv.resize(tr.chosen.len(), 0.0);
+        for i in start_dec..tr.chosen.len() {
+            tr.reward.push(reward[tr.seat[i] as usize]);
+        }
         tr.ret.resize(tr.chosen.len(), 0.0);
         for p in 0..4 {
             if !learner[p] {

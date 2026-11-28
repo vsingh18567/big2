@@ -64,6 +64,9 @@ fn main() {
     let seat: Vec<u32> = tr.seat.iter().map(|&s| s as u32).collect();
     write_npy(p("seat.npy"), &seat, &[n]).unwrap();
     write_npy(p("game.npy"), &tr.game, &[n]).unwrap();
+    write_npy(p("others.npy"), &tr.others, &[n, 156]).unwrap();
+    write_npy(p("next_idx.npy"), &tr.next_idx, &[n]).unwrap();
+    write_npy(p("reward.npy"), &tr.reward, &[n]).unwrap();
     let opp: Vec<String> = tr
         .opp_games
         .iter()

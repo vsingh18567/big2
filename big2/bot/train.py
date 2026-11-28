@@ -53,6 +53,8 @@ def parse_args():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--init", default=None, help="torch checkpoint to initialise from")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--priv-critic", action="store_true", help="separate critic that also sees hidden hands")
+    p.add_argument("--critic-lr", type=float, default=3e-4)
     return p.parse_args()
 
 
@@ -87,6 +89,35 @@ def run_eval(weights: Path, deals: int, threads: int, seed: int) -> dict:
     return res
 
 
+class Critic(torch.nn.Module):
+    """Training-only value function with access to the other players' hands."""
+
+    def __init__(self, state_scale: torch.Tensor, hidden: int = 512):
+        super().__init__()
+        self.register_buffer("state_scale", state_scale.clone())
+        d = state_scale.numel() + 156
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(d, hidden), torch.nn.ReLU(), torch.nn.Linear(hidden, hidden), torch.nn.ReLU(),
+            torch.nn.Linear(hidden, hidden), torch.nn.ReLU(), torch.nn.Linear(hidden, 1))
+
+    def forward(self, states_u8, others_u8):
+        x = torch.cat([states_u8.float() * self.state_scale, others_u8.float()], dim=1)
+        return self.net(x).squeeze(-1)
+
+
+def gae_from_values(values: np.ndarray, next_idx: np.ndarray, reward: np.ndarray, gamma: float, lam: float):
+    n = len(values)
+    adv = np.zeros(n, dtype=np.float32)
+    nxt = next_idx.astype(np.int64)
+    last = nxt == 0xFFFFFFFF
+    vnext = np.where(last, 0.0, values[np.where(last, 0, nxt)])
+    delta = np.where(last, reward, gamma * vnext) - values
+    for i in range(n - 1, -1, -1):
+        j = nxt[i]
+        adv[i] = delta[i] + (0.0 if last[i] else gamma * lam * adv[j])
+    return adv, adv + values
+
+
 class Batch:
     """One iteration of self-play data resident on the training device."""
 
@@ -104,7 +135,13 @@ class Batch:
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         self.adv = t(adv, torch.float32)
         self.value = t(d["value"], torch.float32)
+        self.others = t(d["others"], torch.uint8) if "others" in d else None
         self.device = device
+
+    def set_advantages(self, adv: np.ndarray, ret: np.ndarray):
+        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        self.adv = torch.from_numpy(adv.astype(np.float32)).to(self.device)
+        self.ret = torch.from_numpy(ret.astype(np.float32)).to(self.device)
 
     def gather(self, idx: torch.Tensor):
         b = idx.numel()
@@ -143,6 +180,14 @@ def main():
     weights = run_dir / "current.bin"
     export_weights(net, weights)
     log = open(run_dir / "metrics.jsonl", "a")
+    critic = critic_opt = None
+    if a.priv_critic:
+        critic = Critic(net.state_scale).to(a.device)
+        critic_opt = torch.optim.Adam(critic.parameters(), lr=a.critic_lr, eps=1e-5)
+        if a.resume and (run_dir / "critic.pt").exists():
+            cc = torch.load(run_dir / "critic.pt", map_location=a.device)
+            critic.load_state_dict(cc["model"])
+            critic_opt.load_state_dict(cc["opt"])
 
     for it in range(start_iter, a.iters):
         frac = it / max(1, a.iters - 1)
@@ -160,7 +205,16 @@ def main():
             check=True, capture_output=True, text=True)
         sp_stats = json.loads(sp.stdout.strip().splitlines()[-1])
         t1 = time.time()
-        batch = Batch(load_npy_dir(data_dir), a.device)
+        raw = load_npy_dir(data_dir)
+        batch = Batch(raw, a.device)
+        critic_ev = None
+        if critic is not None:
+            with torch.no_grad():
+                cv = torch.cat([critic(batch.states[s:s + 65536], batch.others[s:s + 65536])
+                                for s in range(0, batch.n, 65536)]).cpu().numpy()
+            adv_np, ret_np = gae_from_values(cv, raw["next_idx"], raw["reward"], 1.0, a.lam)
+            batch.set_advantages(adv_np, ret_np)
+            critic_ev = float(1 - np.var(ret_np - cv) / max(1e-8, np.var(ret_np)))
         stats = {"pg": 0.0, "vf": 0.0, "ent": 0.0, "kl": 0.0, "clipfrac": 0.0}
         nmb = 0
         for _ in range(a.epochs):
@@ -182,6 +236,12 @@ def main():
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(net.parameters(), a.max_grad)
                 opt.step()
+                if critic is not None:
+                    cl = F.mse_loss(critic(st, batch.others[idx]), batch.ret[idx])
+                    critic_opt.zero_grad(set_to_none=True)
+                    cl.backward()
+                    torch.nn.utils.clip_grad_norm_(critic.parameters(), a.max_grad)
+                    critic_opt.step()
                 with torch.no_grad():
                     stats["pg"] += pg.item()
                     stats["vf"] += vf.item()
@@ -195,7 +255,10 @@ def main():
             ev = 1 - (batch.ret - batch.value).var().item() / max(1e-8, var_ret)
         export_weights(net, weights)
         t2 = time.time()
-        row = {"iter": it, "lr": lr, "ent_coef": ent_coef, **stats, "value_ev": ev, "selfplay": sp_stats,
+        if critic is not None:
+            torch.save({"model": critic.state_dict(), "opt": critic_opt.state_dict()}, run_dir / "critic.pt")
+        row = {"iter": it, "lr": lr, "ent_coef": ent_coef, **stats, "value_ev": ev, "critic_ev": critic_ev,
+               "selfplay": sp_stats,
                "t_selfplay": t1 - t0, "t_train": t2 - t1}
         if (it + 1) % a.snapshot_every == 0:
             snap = run_dir / "snapshots" / f"it{it + 1:05d}.bin"
@@ -213,7 +276,7 @@ def main():
             ev_s = " | " + " ".join(f"{k}={v['wr']:.3f}" for k, v in row["eval"].items())
         print(f"it {it} dec={sp_stats['decisions']} wr={sp_stats['learner_win_rate']:.3f} len={sp_stats['avg_game_len']:.1f} "
               f"pg={stats['pg']:.4f} vf={stats['vf']:.4f} ent={stats['ent']:.3f} kl={stats['kl']:.4f} "
-              f"cf={stats['clipfrac']:.3f} ev={ev:.3f} t={t1 - t0:.1f}+{t2 - t1:.1f}s{ev_s}", flush=True)
+              f"cf={stats['clipfrac']:.3f} ev={ev:.3f} cev={critic_ev if critic_ev is None else round(critic_ev, 3)} t={t1 - t0:.1f}+{t2 - t1:.1f}s{ev_s}", flush=True)
 
 
 if __name__ == "__main__":
