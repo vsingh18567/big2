@@ -85,3 +85,59 @@ impl Game {
         }
     }
 }
+
+/// Rebuild the acting player's information state from public history alone.
+///
+/// `me` and the actors in `hist` may use any consistent seat labelling (for example
+/// seats relative to the bot). `hand` is my current hand.
+pub fn info_from_history(me: u8, hand: u64, hist: &[Action]) -> Info {
+    use crate::game::{NO_PASS, class_of, strength_byte};
+    use crate::tables::{NONE, PASS, tables};
+    let t = tables();
+    let mut played = [0u64; 4];
+    let mut last_move = NONE;
+    let mut last_actor = me;
+    let mut passed = 0u8;
+    let mut first_turn = true;
+    let mut pass_min = [[NO_PASS; 4]; 4];
+    for a in hist {
+        let p = a.actor as usize;
+        if a.mv == PASS {
+            if last_move != NONE {
+                let c = class_of(t.ncards[last_move as usize]);
+                let s = strength_byte(t, last_move);
+                if s < pass_min[p][c] {
+                    pass_min[p][c] = s;
+                }
+            }
+            passed |= 1 << p;
+            if passed.count_ones() >= 3 {
+                last_move = NONE;
+                passed = 0;
+            }
+        } else {
+            played[p] |= t.mask[a.mv as usize];
+            last_move = a.mv;
+            last_actor = a.actor;
+            passed = 0;
+            first_turn = false;
+        }
+    }
+    let mut counts = [0u8; 4];
+    for p in 0..4 {
+        counts[p] = 13 - played[p].count_ones() as u8;
+    }
+    debug_assert_eq!(counts[me as usize] as u32, hand.count_ones());
+    Info {
+        me,
+        hand,
+        played,
+        counts,
+        last_move,
+        last_actor,
+        passed,
+        first_turn,
+        n_actions: hist.len() as u16,
+        pass_min,
+    }
+}

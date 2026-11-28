@@ -1,6 +1,365 @@
-//! Search agents (filled in later).
-use crate::agent::{Agent, ModelCache};
+//! Determinized rollout search (PIMC) guided by the policy/value network.
+//!
+//! At each decision: take the network's top-K candidate moves, sample W
+//! "worlds" (deals of the unknown cards to the opponents consistent with their
+//! card counts, optionally reweighted by how likely each opponent's past actions
+//! are under the policy), and for every candidate play the world out with the
+//! policy (common random numbers across candidates). Rollouts may be truncated
+//! at my d-th future decision using the value head. The candidate with the best
+//! mean outcome wins. Only public information and the bot's own hand are used.
+//!
+//! Spec: search:net=PATH+worlds=64+k=6+rtemp=1.0+depth=-1+lw=0.5+threads=1+prior=0.0+rollnet=PATH+belief=0
 
-pub fn make_search_agent(_parts: &[&str], _cache: &mut ModelCache, _spec: &str) -> Box<dyn Agent> {
-    unimplemented!("search agent")
+use std::sync::Arc;
+
+use crate::agent::{Agent, ModelCache, NetEval};
+use crate::batch::BatchRoller;
+use crate::game::Game;
+use crate::info::{Action, Info};
+use crate::nn::Model;
+use crate::rng::Rng;
+
+#[derive(Clone, Debug)]
+pub struct SearchConfig {
+    pub worlds: usize,
+    pub topk: usize,
+    /// Rollout sampling temperature; 0 = argmax.
+    pub rtemp: f32,
+    /// Truncate at my `depth`-th future decision with the value head; <0 = play to the end.
+    pub depth: i32,
+    /// Loser outcome = -lw * cards / 13.
+    pub lw: f32,
+    pub threads: usize,
+    /// Weight of log-prior added to the mean outcome (tie-breaking / regularisation).
+    pub prior: f32,
+    /// Belief reweighting: number of candidate worlds sampled per kept world (0 = uniform worlds).
+    pub belief: usize,
+    /// Minimum prior probability for a candidate to be searched (besides the argmax).
+    pub min_prob: f32,
+    /// Time budget per decision in ms (overrides `worlds` when > 0).
+    pub time_ms: f64,
+    /// Batched lockstep rollouts with this many worlds per chunk (0 = unbatched).
+    pub batch: usize,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        SearchConfig {
+            worlds: 64,
+            topk: 6,
+            rtemp: 1.0,
+            depth: -1,
+            lw: 0.5,
+            threads: 1,
+            prior: 0.0,
+            belief: 0,
+            min_prob: 0.0,
+            time_ms: 0.0,
+            batch: 0,
+        }
+    }
+}
+
+pub struct SearchAgent {
+    pub root: NetEval,
+    pub roll_model: Arc<Model>,
+    pub cfg: SearchConfig,
+    pub label: String,
+    pub last_stats: Vec<(u32, f32, f32, f32)>,
+}
+
+/// Deal the unknown cards to the three opponents uniformly at random.
+pub fn sample_world(info: &Info, rng: &mut Rng) -> [u64; 4] {
+    let mut cards = [0u8; 52];
+    let mut n = 0;
+    let mut u = info.unknown();
+    while u != 0 {
+        cards[n] = u.trailing_zeros() as u8;
+        n += 1;
+        u &= u - 1;
+    }
+    for i in (1..n).rev() {
+        let j = rng.below(i as u32 + 1) as usize;
+        cards.swap(i, j);
+    }
+    let me = info.me as usize;
+    let mut hands = [0u64; 4];
+    hands[me] = info.hand;
+    let mut k = 0;
+    for rel in 1..4 {
+        let p = (me + rel) % 4;
+        for _ in 0..info.counts[p] {
+            hands[p] |= 1u64 << cards[k];
+            k += 1;
+        }
+    }
+    debug_assert_eq!(k, n);
+    hands
+}
+
+struct Roller {
+    eval: NetEval,
+    legal: Vec<u32>,
+}
+
+impl Roller {
+    /// Play `g` out from the current state; returns `me`'s outcome.
+    fn rollout(&mut self, mut g: Game, me: usize, cfg: &SearchConfig, rng: &mut Rng) -> f32 {
+        let mut my_decisions = 0;
+        loop {
+            if g.done {
+                return if g.winner as usize == me { 1.0 } else { -cfg.lw * g.count(me) as f32 / 13.0 };
+            }
+            g.legal_moves(&mut self.legal);
+            if self.legal.len() == 1 {
+                g.step(self.legal[0]);
+                continue;
+            }
+            let p = g.turn as usize;
+            let info = g.info();
+            if p == me && cfg.depth >= 0 && my_decisions >= cfg.depth {
+                return self.eval.value(&info);
+            }
+            if p == me {
+                my_decisions += 1;
+            }
+            self.eval.run(&info, &self.legal);
+            let idx = if cfg.rtemp <= 0.0 {
+                self.eval.argmax()
+            } else {
+                self.eval.softmax(cfg.rtemp);
+                self.eval.sample(rng)
+            };
+            g.step(self.legal[idx]);
+        }
+    }
+}
+
+/// Replay the public history with a hypothesised deal and return the log-likelihood
+/// of the opponents' non-forced actions under the policy (temperature 1).
+fn history_loglik(eval: &mut NetEval, info: &Info, hist: &[Action], current_hands: &[u64; 4], legal: &mut Vec<u32>) -> f32 {
+    let t = crate::tables::tables();
+    let me = info.me as usize;
+    // Initial hands = current hands + everything each player has played.
+    let mut init = [0u64; 4];
+    for p in 0..4 {
+        init[p] = current_hands[p] | info.played[p];
+    }
+    let mut g = Game::from_hands(init);
+    let mut ll = 0.0f32;
+    for a in hist {
+        debug_assert_eq!(g.turn, a.actor);
+        let p = a.actor as usize;
+        if p != me {
+            g.legal_moves(legal);
+            if legal.len() > 1 {
+                let info_p = g.info();
+                eval.run(&info_p, legal);
+                eval.softmax(1.0);
+                let idx = legal.iter().position(|&m| m == a.mv).expect("history move must be legal in world");
+                ll += eval.probs[idx].max(1e-6).ln();
+            }
+        }
+        let _ = t;
+        g.step(a.mv);
+    }
+    ll
+}
+
+impl SearchAgent {
+    fn candidates(&mut self, info: &Info, legal: &[u32]) -> Vec<(u32, f32)> {
+        self.root.run(info, legal);
+        self.root.softmax(1.0);
+        let mut c: Vec<(u32, f32)> = legal.iter().copied().zip(self.root.probs.iter().copied()).collect();
+        c.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        let best = c[0];
+        c.truncate(self.cfg.topk.max(1));
+        c.retain(|x| x.1 >= self.cfg.min_prob || x.0 == best.0);
+        c
+    }
+
+    fn sample_worlds(&mut self, info: &Info, hist: &[Action], n: usize, rng: &mut Rng) -> Vec<[u64; 4]> {
+        if self.cfg.belief == 0 || hist.is_empty() {
+            return (0..n).map(|_| sample_world(info, rng)).collect();
+        }
+        // Importance resampling: draw belief*n uniform worlds, weight by policy likelihood of history.
+        let m = n * self.cfg.belief;
+        let mut legal = Vec::with_capacity(128);
+        let mut eval = NetEval::new(self.roll_model.clone());
+        let pool: Vec<[u64; 4]> = (0..m).map(|_| sample_world(info, rng)).collect();
+        let ll: Vec<f32> = pool.iter().map(|w| history_loglik(&mut eval, info, hist, w, &mut legal)).collect();
+        let mx = ll.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let w: Vec<f64> = ll.iter().map(|l| ((l - mx) as f64).exp()).collect();
+        let total: f64 = w.iter().sum();
+        // Systematic resampling.
+        let mut out = Vec::with_capacity(n);
+        let step = total / n as f64;
+        let mut u = rng.uniform64() * step;
+        let mut acc = 0.0;
+        let mut i = 0;
+        for _ in 0..n {
+            while acc + w[i] < u && i + 1 < m {
+                acc += w[i];
+                i += 1;
+            }
+            out.push(pool[i]);
+            u += step;
+        }
+        out
+    }
+}
+
+impl Agent for SearchAgent {
+    fn act(&mut self, info: &Info, hist: &[Action], legal: &[u32], rng: &mut Rng) -> u32 {
+        if legal.len() == 1 {
+            return legal[0];
+        }
+        let cands = self.candidates(info, legal);
+        if cands.len() == 1 {
+            return cands[0].0;
+        }
+        let cfg = self.cfg.clone();
+        let me = info.me as usize;
+        let nthreads = cfg.threads.max(1);
+        let deadline = (cfg.time_ms > 0.0).then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(cfg.time_ms / 1000.0));
+        let roll_model = self.roll_model.clone();
+        let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
+        // Pre-sample worlds for the fixed-budget case (belief weighting needs the full set).
+        let fixed_worlds = if deadline.is_none() { Some(self.sample_worlds(info, hist, cfg.worlds, rng)) } else { None };
+        let fixed_ref = &fixed_worlds;
+        let cands_ref = &cands;
+        let k = cands.len();
+        let results: Vec<(Vec<f64>, usize)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..nthreads)
+                .map(|ti| {
+                    let roll_model = roll_model.clone();
+                    let cfg = &cfg;
+                    let seed = seeds[ti];
+                    s.spawn(move || {
+                        let mut rng = Rng::new(seed);
+                        let mut roller = Roller { eval: NetEval::new(roll_model.clone()), legal: Vec::with_capacity(128) };
+                        let mut broller = if cfg.batch > 0 { Some(BatchRoller::new(roll_model)) } else { None };
+                        let mut sums = vec![0f64; k];
+                        let mut done = 0usize;
+                        let chunk = if cfg.batch > 0 { cfg.batch } else { 1 };
+                        let mut first = true;
+                        loop {
+                            let worlds: Vec<[u64; 4]> = match fixed_ref {
+                                Some(ws) => {
+                                    if !first {
+                                        break;
+                                    }
+                                    ws.iter().skip(ti).step_by(nthreads).copied().collect()
+                                }
+                                None => {
+                                    if !first && std::time::Instant::now() >= deadline.unwrap() {
+                                        break;
+                                    }
+                                    (0..chunk).map(|_| sample_world(info, &mut rng)).collect()
+                                }
+                            };
+                            first = false;
+                            if worlds.is_empty() {
+                                break;
+                            }
+                            if let Some(br) = broller.as_mut() {
+                                for wchunk in worlds.chunks(chunk) {
+                                    let mut games = Vec::with_capacity(wchunk.len() * k);
+                                    let mut rngs = Vec::with_capacity(wchunk.len() * k);
+                                    for w in wchunk {
+                                        let base = Game::from_info(info, *w);
+                                        let rs = rng.next_u64();
+                                        for &(mv, _) in cands_ref.iter() {
+                                            let mut g = base;
+                                            g.step(mv);
+                                            games.push(g);
+                                            rngs.push(Rng::new(rs));
+                                        }
+                                    }
+                                    let mes = vec![me as u8; games.len()];
+                                    let out = br.rollout(&mut games, &mes, cfg.depth, cfg.rtemp, cfg.lw, &mut rngs);
+                                    for (gi, v) in out.iter().enumerate() {
+                                        sums[gi % k] += *v as f64;
+                                    }
+                                    done += wchunk.len();
+                                }
+                            } else {
+                                for w in &worlds {
+                                    let base = Game::from_info(info, *w);
+                                    let roll_seed = rng.next_u64();
+                                    for (ci, &(mv, _)) in cands_ref.iter().enumerate() {
+                                        let mut g = base;
+                                        g.step(mv);
+                                        let mut r2 = Rng::new(roll_seed);
+                                        sums[ci] += roller.rollout(g, me, cfg, &mut r2) as f64;
+                                    }
+                                    done += 1;
+                                }
+                            }
+                        }
+                        (sums, done)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let mut sums = vec![0f64; cands.len()];
+        let mut n = 0;
+        for (s, d) in &results {
+            for (a, b) in sums.iter_mut().zip(s) {
+                *a += b;
+            }
+            n += d;
+        }
+        self.last_stats.clear();
+        let mut best = 0;
+        let mut best_score = f64::NEG_INFINITY;
+        for (ci, &(mv, p)) in cands.iter().enumerate() {
+            let mean = sums[ci] / n.max(1) as f64;
+            let score = mean + cfg.prior as f64 * (p.max(1e-6) as f64).ln();
+            self.last_stats.push((mv, p, mean as f32, n as f32));
+            if score > best_score {
+                best_score = score;
+                best = ci;
+            }
+        }
+        cands[best].0
+    }
+
+    fn name(&self) -> String {
+        self.label.clone()
+    }
+}
+
+pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
+    let mut cfg = SearchConfig::default();
+    let mut net = String::new();
+    let mut rollnet = None;
+    for kv in s.split('+') {
+        let (k, v) = kv.split_once('=').unwrap_or_else(|| panic!("bad search option {kv}"));
+        match k {
+            "net" => net = v.to_string(),
+            "rollnet" => rollnet = Some(v.to_string()),
+            "worlds" => cfg.worlds = v.parse().unwrap(),
+            "k" => cfg.topk = v.parse().unwrap(),
+            "rtemp" => cfg.rtemp = v.parse().unwrap(),
+            "depth" => cfg.depth = v.parse().unwrap(),
+            "lw" => cfg.lw = v.parse().unwrap(),
+            "threads" => cfg.threads = v.parse().unwrap(),
+            "prior" => cfg.prior = v.parse().unwrap(),
+            "belief" => cfg.belief = v.parse().unwrap(),
+            "minp" => cfg.min_prob = v.parse().unwrap(),
+            "ms" => cfg.time_ms = v.parse().unwrap(),
+            "batch" => cfg.batch = v.parse().unwrap(),
+            other => panic!("unknown search option {other}"),
+        }
+    }
+    (cfg, net, rollnet)
+}
+
+pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> Box<dyn Agent> {
+    let (cfg, net, rollnet) = parse_search_config(&parts.join(":"));
+    let model = cache.get(&net);
+    let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
+    Box::new(SearchAgent { root: NetEval::new(model), roll_model, cfg, label: spec.to_string(), last_stats: Vec::new() })
 }

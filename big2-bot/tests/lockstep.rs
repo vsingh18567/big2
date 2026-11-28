@@ -69,3 +69,38 @@ fn reference_seed_deal_matches() {
         assert_eq!(g.hands, env.state.hands);
     }
 }
+
+#[test]
+fn info_from_history_matches_game_info() {
+    use big2_bot::info::{Action, info_from_history};
+    let mut rng = Rng::new(11);
+    let mut legal = Vec::new();
+    for _ in 0..500 {
+        let mut g = Game::random_deal(&mut rng);
+        let mut hist = Vec::new();
+        while !g.done {
+            g.legal_moves(&mut legal);
+            let info = g.info();
+            // Relabel seats relative to the actor to mimic the Python harness frame.
+            let me = info.me;
+            let rel: Vec<Action> = hist.iter().map(|a: &Action| Action { actor: (a.actor + 4 - me) % 4, mv: a.mv }).collect();
+            let r = info_from_history(0, info.hand, &rel);
+            for p in 0..4usize {
+                let q = (p + me as usize) % 4;
+                assert_eq!(r.played[p], info.played[q]);
+                assert_eq!(r.counts[p], info.counts[q]);
+                assert_eq!(r.pass_min[p], info.pass_min[q]);
+                assert_eq!(r.passed & (1 << p) != 0, info.passed & (1 << q) != 0);
+            }
+            assert_eq!(r.last_move, info.last_move);
+            assert_eq!(r.first_turn, info.first_turn);
+            assert_eq!(r.n_actions, info.n_actions);
+            if r.last_move != big2_bot::tables::NONE {
+                assert_eq!((r.last_actor + me) % 4, info.last_actor);
+            }
+            let mv = legal[rng.below(legal.len() as u32) as usize];
+            hist.push(Action { actor: g.turn, mv });
+            g.step(mv);
+        }
+    }
+}

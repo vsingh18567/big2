@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "big2-bot"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Big 2 bot: fast engine, network inference and search"
+
+[tool.maturin]
+features = ["python"]
+module-name = "big2_bot"

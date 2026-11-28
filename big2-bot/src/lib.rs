@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod args;
+pub mod batch;
 pub mod eval;
 pub mod features;
 pub mod game;
@@ -7,6 +8,8 @@ pub mod heuristics;
 pub mod info;
 pub mod nn;
 pub mod npy;
+#[cfg(feature = "python")]
+pub mod python;
 pub mod rng;
 pub mod search;
 pub mod selfplay;

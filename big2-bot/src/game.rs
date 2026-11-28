@@ -243,7 +243,7 @@ fn gen_fives(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
         rs[r] = ((hand >> (4 * r)) & 0xF) as u8;
         rc[r] = rs[r].count_ones() as u8;
     }
-    let mut push = |mask: u64, out: &mut Vec<u32>| {
+    let push = |mask: u64, out: &mut Vec<u32>| {
         let id = t.five_id(mask);
         debug_assert!(id != NONE);
         if t.key[id as usize] >= min_key {
