@@ -11,8 +11,18 @@ The Rust simulator is the source of truth for the game. The architecture of the 
 - **Primary metric:** win rate (first player to go out), measured with one bot seat against three test opponents. Equal-strength players have a 25% reference win rate over balanced seats and deals.
 - **Secondary metric:** average terminal reward. The simulator awards the winner +1 and other players `-cards_remaining / 13`.
 - Measure against each fixed opponent separately, using identical seeds and balanced seat rotation when comparing bots. Report number of games, win rate, 95% confidence interval, average reward, and seat breakdown.
-- Aim to beat all the fixed opponents convincingly, then improve against increasingly strong strategies and other versions of the bot. Keep evaluation seeds separate from development decisions when measuring final performance.
+- Keep evaluation seeds separate from development decisions when measuring final performance.
 - The bot must never receive the other players' private hands or choose actions outside the simulator's legal candidate list.
+
+### Initial win-rate targets
+
+| Opponent (three copies) | Target win rate |
+| --- | ---: |
+| Smart | 30%+ |
+| Greedy | 60%+ |
+| Random | 80%+ |
+
+Aim to reach all three targets on held-out, seat-balanced evaluations. These are initial milestones, not ceilings: continue improving against stronger strategies and other versions of the bot.
 
 ## What is already available
 
