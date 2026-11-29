@@ -95,8 +95,10 @@ pub struct SearchAgent {
     pub roll_model: Arc<Model>,
     /// Extra opponent models mixed into rollouts (per world, per opponent seat).
     pub opp_models: Vec<Arc<Model>>,
-    /// Seat → model chosen by the last model-selection step (0 = rollout net, 1 = opponent model).
+    /// Seat → model chosen by the last model-selection step (0 = rollout net, 1 = opponent model, 2 = selfnet).
     pub last_choice: [u8; 4],
+    /// `opp_models[1]` plays opponents judged self-like (otherwise the rollout net does).
+    pub has_selfnet: bool,
     /// Table prior for model selection: smoothed per-decision log-likelihood advantage of the opponent
     /// model over the rollout net, pooled over opponents in previous games.
     pub table_rate: f32,
@@ -387,7 +389,8 @@ impl Agent for SearchAgent {
             if !hist.is_empty() {
                 let ws: Vec<[u64; 4]> = (0..cfg.select).map(|_| sample_world(info, rng)).collect();
                 let mut bufs = crate::batch::BatchBufs::default();
-                let (a, nd) = crate::batch::history_loglik_per_player(&self.roll_model, info, hist, &ws, &mut bufs);
+                let self_model = if self.has_selfnet { self.opp_models[1].clone() } else { self.roll_model.clone() };
+                let (a, nd) = crate::batch::history_loglik_per_player(&self_model, info, hist, &ws, &mut bufs);
                 let (b, _) = crate::batch::history_loglik_per_player(&self.opp_models[0], info, hist, &ws, &mut bufs);
                 let lme = |rows: &[[f32; 4]], p: usize| {
                     let mx = rows.iter().map(|r| r[p]).fold(f32::NEG_INFINITY, f32::max);
@@ -414,14 +417,17 @@ impl Agent for SearchAgent {
                     // Margin is per observed (non-forced) decision; the table prior counts as `k` extra decisions.
                     if adv + k * self.table_rate > cfg.select_margin * (nd[p] + k) {
                         choice[p] = 1;
+                    } else if self.has_selfnet {
+                        choice[p] = 2;
                     }
                 }
                 sel_data = Some((ws, a, b));
-            } else if self.table_seen && self.table_rate > cfg.select_margin {
+            } else {
                 // First decision of a game: only the table prior is available.
+                let opp_like = self.table_seen && self.table_rate > cfg.select_margin;
                 for p in 0..4 {
                     if p != info.me as usize {
-                        choice[p] = 1;
+                        choice[p] = if opp_like { 1 } else if self.has_selfnet { 2 } else { 0 };
                     }
                 }
             }
@@ -557,17 +563,19 @@ impl Agent for SearchAgent {
     }
 }
 
-pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Vec<String>) {
+pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Vec<String>, Option<String>) {
     let mut cfg = SearchConfig::default();
     let mut net = String::new();
     let mut rollnet = None;
     let mut mix = Vec::new();
+    let mut selfnet = None;
     for kv in s.split('+') {
         let (k, v) = kv.split_once('=').unwrap_or_else(|| panic!("bad search option {kv}"));
         match k {
             "net" => net = v.to_string(),
             "rollnet" => rollnet = Some(v.to_string()),
             "mix" => mix = v.split('|').map(|x| x.to_string()).collect(),
+            "selfnet" => selfnet = Some(v.to_string()),
             "worlds" => cfg.worlds = v.parse().unwrap(),
             "k" => cfg.topk = v.parse().unwrap(),
             "rtemp" => cfg.rtemp = v.parse().unwrap(),
@@ -593,7 +601,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             other => panic!("unknown search option {other}"),
         }
     }
-    (cfg, net, rollnet, mix)
+    (cfg, net, rollnet, mix, selfnet)
 }
 
 pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> Box<dyn Agent> {
@@ -601,9 +609,14 @@ pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> 
 }
 
 pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> SearchAgent {
-    let (cfg, net, rollnet, mix) = parse_search_config(&parts.join(":"));
+    let (cfg, net, rollnet, mix, selfnet) = parse_search_config(&parts.join(":"));
     let model = cache.get(&net);
     let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
-    let opp_models = mix.iter().map(|p| cache.get(p)).collect();
-    SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], table_rate: 0.0, table_seen: false, game_rates_sum: 0.0, game_rates_n: 0, last_hist_len: 0, cfg, label: spec.to_string(), last_stats: Vec::new() }
+    let mut opp_models: Vec<Arc<Model>> = mix.iter().map(|p| cache.get(p)).collect();
+    let has_selfnet = selfnet.is_some();
+    if let Some(sn) = selfnet {
+        assert_eq!(opp_models.len(), 1, "selfnet requires exactly one mix (opponent) model");
+        opp_models.push(cache.get(&sn));
+    }
+    SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], has_selfnet, table_rate: 0.0, table_seen: false, game_rates_sum: 0.0, game_rates_n: 0, last_hist_len: 0, cfg, label: spec.to_string(), last_stats: Vec::new() }
 }

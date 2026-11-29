@@ -309,3 +309,13 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   smart **0.626 (+0.035 ± 0.028)**, greedy **0.804 (+0.089 ± 0.026)**, 3x net 0.291 (−0.003 ± 0.026, neutral).
   Matches the diagnostic ceilings (0.625 / 0.801) without any benchmark code in the bot, at no cost vs competent
   opponents. → adopted for the "best" preset.
+### E12 ppo_k — from ppo_i it160, pool self 0.25 / smart 0.25 / greedy 0.15 / random 0.15 / past 0.2, lr 5e-5→1e-5 (22:01). ppo_h stopped (plateau ≈0.533 / 0.70 / 0.88).
+- Belief weighting with the *selected* per-opponent models (`select=512+bsel=1+bbeta=0.5`), paired vs sel2:
+  smart −0.034 ± 0.028, greedy −0.011 ± 0.025, 3x net −0.006 ± 0.029 → still hurts (resampling costs more world
+  diversity than the likelihood information gains). Belief weighting dropped for good.
+- Adopted config (sel3) vs random: **0.939** (+0.038 ± 0.023 vs no opponent model).
+- With the opponent model: 1024 worlds vs 256: smart +0.009 ± 0.021, greedy +0.011 ± 0.018; rollnet=i40 (stronger
+  policy for my seat *and* self-like opponents): smart +0.014 ± 0.025, greedy +0.018 ± 0.022 (not yet checked vs
+  nets, where big rollout nets hurt before) → added `selfnet` so self-like opponents keep roll256 while my seat
+  uses the stronger net (candB). opp_v3 = BC on pop1–4 (4.9M decisions, 8 epochs): smart/greedy accuracy
+  0.850 / 0.855 (v2: 0.832 / 0.828) (candA).
