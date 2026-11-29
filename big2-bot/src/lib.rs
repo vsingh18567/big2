@@ -13,5 +13,6 @@ pub mod python;
 pub mod rng;
 pub mod search;
 pub mod selfplay;
+pub mod solver;
 pub mod style;
 pub mod tables;
