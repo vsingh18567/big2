@@ -44,6 +44,21 @@ impl Agent for SmartAgent {
     }
 }
 
+/// Deterministic rule-based player (`smart_v2[:k=v+k=v...]`), see `smart_v2.rs`.
+pub struct SmartV2Agent {
+    pub params: crate::smart_v2::Params,
+    pub label: String,
+}
+
+impl Agent for SmartV2Agent {
+    fn act(&mut self, info: &Info, _: &[Action], legal: &[u32], _: &mut Rng) -> u32 {
+        crate::smart_v2::smart_v2_move(info, legal, &self.params)
+    }
+    fn name(&self) -> String {
+        self.label.clone()
+    }
+}
+
 /// Reusable buffers for running the network on one decision.
 pub struct NetEval {
     pub model: Arc<Model>,
@@ -155,6 +170,10 @@ pub fn make_agent(spec: &str, cache: &mut ModelCache) -> Box<dyn Agent> {
         "random" => Box::new(RandomAgent),
         "greedy" => Box::new(GreedyAgent),
         "smart" => Box::new(SmartAgent),
+        "smart_v2" => Box::new(SmartV2Agent {
+            params: crate::smart_v2::Params::from_spec(parts.get(1).copied().unwrap_or("")),
+            label: spec.to_string(),
+        }),
         "net" => {
             let model = cache.get(parts[1]);
             let temp = parts.get(2).map_or(0.0, |s| s.parse().unwrap());

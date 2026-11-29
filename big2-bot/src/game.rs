@@ -184,7 +184,7 @@ impl Game {
 }
 
 #[inline]
-fn gen_singles(hand: u64, min_key: u32, out: &mut Vec<u32>) {
+pub(crate) fn gen_singles(hand: u64, min_key: u32, out: &mut Vec<u32>) {
     let mut h = if min_key >= 52 { 0 } else { hand & (!0u64 << min_key) };
     while h != 0 {
         let c = h.trailing_zeros();
@@ -197,7 +197,7 @@ const PAIR_SUITS: [u8; 6] = [0b0011, 0b0101, 0b1001, 0b0110, 0b1010, 0b1100];
 const TRIPLE_SUITS: [u8; 4] = [0b0111, 0b1011, 0b1101, 0b1110];
 
 #[inline]
-fn gen_pairs(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
+pub(crate) fn gen_pairs(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
     for r in 0..13usize {
         let s = ((hand >> (4 * r)) & 0xF) as u8;
         if s.count_ones() < 2 {
@@ -216,7 +216,7 @@ fn gen_pairs(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
 }
 
 #[inline]
-fn gen_triples(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
+pub(crate) fn gen_triples(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
     for r in 0..13usize {
         let s = ((hand >> (4 * r)) & 0xF) as u8;
         if s.count_ones() < 3 {
@@ -235,7 +235,7 @@ fn gen_triples(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
 }
 
 /// Generate every five-card move in `hand` with key >= `min_key`, ascending by ID.
-fn gen_fives(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
+pub(crate) fn gen_fives(t: &Tables, hand: u64, min_key: u32, out: &mut Vec<u32>) {
     if hand.count_ones() < 5 {
         return;
     }
