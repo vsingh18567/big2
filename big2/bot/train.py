@@ -87,7 +87,8 @@ def run_eval(weights: Path, deals: int, threads: int, seed: int, opps: str = "sm
     res = {}
     for line in out.strip().splitlines():
         d = json.loads(line)
-        name = d["opponent"] if not d["opponent"].startswith("net:") else "net:" + Path(d["opponent"][4:]).stem
+        op = d["opponent"]
+        name = op if not op.startswith("net:") else "net:" + "/".join(Path(op[4:].split(":")[0]).with_suffix("").parts[-3::2])
         res[name] = {"wr": d["win_rate"], "reward": d["avg_reward"]}
     return res
 

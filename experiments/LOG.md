@@ -404,3 +404,11 @@ used heuristic-heavy pools — the heuristic-pool training did not trade away st
 ### E14 ppo_t — general-strength pool (2026-11-29 02:43)
 From ppo_s it200 (style-aware). Pool: self 0.3, own past 0.25, k200 0.1, i300 0.05, h120 0.05, smart 0.1, greedy
 0.075, random 0.075 (75% networks). lr 1e-4→2e-5, 400 iters. In-training eval vs 3x s200, 3x k200, smart.
+
+### E15 ppo_w — 4x1024 tower via function-preserving widening (2026-11-29 03:25)
+`experiments/widen.py`: Net2Net widening of ppo_s it200 (3x512 / joint 256 / head 128 → 4x1024 / joint 512 / head 256;
+copied units split their outgoing weights, the 4th layer is an identity map — exact after ReLU). Verified exact
+(max |Δlogit| 8e-5; identical wins on 2000 games vs smart). Noise 0.003 on incoming weights to break symmetry
+(no measurable strength change). PPO with the ppo_t pool (+ s200 itself 0.05), lr 5e-5→1e-5, 300 iters,
+≈28 s/iter under load (vs ≈10 s for 3x512). Rationale: the 3x512 net has plateaued (SWA, longer runs, pools all flat),
+so capacity is the untested lever; widening avoids the distillation loss that sank E10 (student 0.516 vs teacher 0.533).
