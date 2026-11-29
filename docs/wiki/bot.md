@@ -23,7 +23,7 @@ Final results and the full experiment history are in [`experiments/LOG.md`](../.
 | `big2-bot/src/python.rs` | PyO3 `big2_bot.Bot` used by the official harness adapter. |
 | `big2/bot/model.py`, `train.py` | PyTorch mirror of the network and the PPO trainer. |
 | `big2/bot/harness.py` | Adapter that plugs a bot spec into `big2.benchmarks.evaluate`. |
-| `models/` | Final trained weights. |
+| `models/` | Final trained weights: `policy.bin` (network), `rollout.bin` (fast rollout policy), `opponent.bin` (learned opponent model). |
 
 ## Network
 
@@ -54,6 +54,27 @@ network call is a batched matrix multiply. Under a time budget, worker threads k
 deadline; optional successive elimination drops clearly worse candidates part-way. Only public information and
 the bot's own hand are used.
 
+## Learned opponent model
+
+Search quality is limited mainly by how well rollouts model the opponents. Rather than hard-coding any benchmark
+heuristic, the bot carries a separately trained **opponent model**: a small network trained by behaviour cloning on a
+population of players (several of our own networks, sampled and argmax, plus simple heuristic players), whose input
+adds the acting player's public **style statistics** for the current game (`big2-bot/src/style.rs`: response pass
+rate, how far their plays overshoot what they beat, mix of lead types, mean lead rank, early high-card rate).
+
+At each decision the search runs a **Bayesian model selection** per opponent: over 64 sampled worlds, it compares
+the marginal likelihood of that opponent's observed actions under the opponent model versus under our own rollout
+policy, and uses the opponent model for that seat only if it wins by more than 0.5 nats per observed decision. A
+smoothed **table prior** from previous games (the same opponents stay at the table) counts as 5 extra decisions, so
+known opponent types are modelled from the first move. Against competent players (our own networks) the selection
+keeps our policy and the search is unchanged; against simple players it switches to the opponent model.
+
+| Path | Purpose |
+| --- | --- |
+| `big2-bot/src/style.rs` | Public per-player style statistics (updated in `Game::step` and in history reconstruction). |
+| `big2-bot/src/bin/gen_opp.rs` | Population self-play data for behaviour cloning. |
+| `big2/bot/bc.py` | Behaviour-cloning trainer for the opponent model. |
+
 ## Usage
 
 Build the extension and the tools:
@@ -67,7 +88,9 @@ Official harness (network only, then search at about 1 s/move):
 
 ```sh
 .venv/bin/python -m big2.bot.harness --spec net:models/policy.bin --opponent smart --games 1000
-.venv/bin/python -m big2.bot.harness --spec "search:net=models/policy.bin+rollnet=models/rollout.bin+ms=950+threads=14+batch=16+k=6+minp=0.01+prune=2" --opponent smart --games 200
+.venv/bin/python -m big2.bot.harness --spec fast --opponent smart --games 1000   # same as the line above
+.venv/bin/python -m big2.bot.harness --spec best --opponent smart --games 200    # search + opponent model
+.venv/bin/python -m big2.bot.harness --spec best-noopp --opponent smart --games 200  # search only
 ```
 
 From Python code:

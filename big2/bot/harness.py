@@ -28,8 +28,11 @@ MODELS = ROOT / "models"
 #: Named bot configurations. "fast": network only (~0.1 ms/move). "best": rollout search (~1 s/move, all cores).
 PRESETS = {
     "fast": f"net:{MODELS / 'policy.bin'}",
-    "best": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}"
-             "+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
+    "best": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}+mix={MODELS / 'opponent.bin'}"
+             "+select=64+smargin=0.5+tprior=5+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
+    # Same search without the learned opponent model (opponents modelled as our own rollout policy).
+    "best-noopp": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}"
+                   "+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
 }
 
 

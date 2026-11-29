@@ -58,6 +58,8 @@ pub struct SearchConfig {
     pub select_margin: f32,
     /// Weight of the table prior, in pseudo-decisions (0 = per-game selection only).
     pub prior_k: f32,
+    /// Weight worlds by the history likelihood under the selected per-opponent models.
+    pub bsel: bool,
 }
 
 impl Default for SearchConfig {
@@ -83,6 +85,7 @@ impl Default for SearchConfig {
             select: 0,
             select_margin: 0.0,
             prior_k: 0.0,
+            bsel: false,
         }
     }
 }
@@ -378,6 +381,7 @@ impl Agent for SearchAgent {
         let moves: Vec<u32> = cands.iter().map(|c| c.0).collect();
         let roll_model = self.roll_model.clone();
         // Bayesian model selection per opponent: "plays like me" (rollout net) vs the learned opponent model.
+        let mut sel_data: Option<(Vec<[u64; 4]>, Vec<[f32; 4]>, Vec<[f32; 4]>)> = None;
         let seat_choice: Option<[u8; 4]> = if cfg.select > 0 && !self.opp_models.is_empty() {
             let mut choice = [0u8; 4];
             if !hist.is_empty() {
@@ -412,6 +416,7 @@ impl Agent for SearchAgent {
                         choice[p] = 1;
                     }
                 }
+                sel_data = Some((ws, a, b));
             } else if self.table_seen && self.table_rate > cfg.select_margin {
                 // First decision of a game: only the table prior is available.
                 for p in 0..4 {
@@ -433,11 +438,43 @@ impl Agent for SearchAgent {
         } else {
             None
         };
+        // Belief over hidden hands using the *selected* model for each opponent (bsel=1).
+        let belief_worlds: Option<Vec<[u64; 4]>> = match (&sel_data, seat_choice) {
+            (Some((ws, a, b)), Some(choice)) if cfg.bsel => {
+                let me = info.me as usize;
+                let ll: Vec<f64> = (0..ws.len())
+                    .map(|w| {
+                        (0..4).filter(|&p| p != me).map(|p| if choice[p] == 1 { b[w][p] } else { a[w][p] } as f64).sum::<f64>()
+                    })
+                    .collect();
+                let mx = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let wts: Vec<f64> = ll.iter().map(|l| (cfg.bbeta as f64 * (l - mx)).exp()).collect();
+                let n = if cfg.time_ms > 0.0 { cfg.pool } else { cfg.worlds };
+                let total: f64 = wts.iter().sum();
+                let step = total / n as f64;
+                let mut u = rng.uniform64() * step;
+                let (mut acc, mut i) = (0.0, 0usize);
+                let mut out = Vec::with_capacity(n);
+                for _ in 0..n {
+                    while acc + wts[i] < u && i + 1 < ws.len() {
+                        acc += wts[i];
+                        i += 1;
+                    }
+                    out.push(ws[i]);
+                    u += step;
+                }
+                Some(out)
+            }
+            _ => None,
+        };
         // Per candidate: sum of outcomes and count over all worlds it was evaluated on.
         let mut sums = vec![0f64; cands.len()];
         let mut counts = vec![0usize; cands.len()];
         if cfg.time_ms <= 0.0 {
-            let worlds = self.sample_worlds(info, hist, cfg.worlds, rng);
+            let worlds = match &belief_worlds {
+                Some(bw) => bw.clone(),
+                None => self.sample_worlds(info, hist, cfg.worlds, rng),
+            };
             let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
             let rows = run_worlds(&roll_model, &self.opp_models, seat_choice, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
             for r in &rows {
@@ -448,7 +485,10 @@ impl Agent for SearchAgent {
             }
         } else {
             let deadline = start + Duration::from_secs_f64(cfg.time_ms / 1000.0);
-            let pool = (cfg.belief > 0 && !hist.is_empty()).then(|| self.sample_worlds(info, hist, cfg.pool, rng));
+            let pool = match belief_worlds {
+                Some(bw) => Some(bw),
+                None => (cfg.belief > 0 && !hist.is_empty()).then(|| self.sample_worlds(info, hist, cfg.pool, rng)),
+            };
             let src_until = |dl: Instant| match &pool {
                 Some(p) => WorldSource::Pool(p, dl),
                 None => WorldSource::Uniform(dl),
@@ -549,6 +589,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             "select" => cfg.select = v.parse().unwrap(),
             "smargin" => cfg.select_margin = v.parse().unwrap(),
             "tprior" => cfg.prior_k = v.parse().unwrap(),
+            "bsel" => cfg.bsel = v == "1",
             other => panic!("unknown search option {other}"),
         }
     }

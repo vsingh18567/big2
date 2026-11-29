@@ -297,3 +297,15 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   some nets slightly better, but a sharper model of a competent player is a worse rollout policy (same effect as
   teacher vs student). → margin of 0.5 nats per observed decision (`smargin=0.5`): opp model only for clearly
   non-self-like players.
+- E10 result: 4x1024 student of ppo_h (KL 0.14) net-only 0.516 vs smart; PPO fine-tune (ppo_j) it9 0.518 / 0.690 / 0.884
+  at ~170 s/iteration → not viable in the remaining time; stopped. The 3x512 opponent model barely beat 2x256
+  (val NLL 0.769 vs 0.788) and is slower in rollouts; keep 2x256.
+- `select=64+smargin=0.5` (paired vs no opponent model): smart +0.015 ± 0.028, greedy **+0.063 ± 0.026**,
+  random **+0.035 ± 0.023**, 3x net −0.009 ± 0.027 (≈neutral). Keeps most of the heuristic gains while no longer
+  hurting vs a competent opponent. Smart gets only half of the always-on gain: identification needs several
+  observed decisions → testing a cross-game table prior (`tprior=5`: previous games' per-decision advantage as 5
+  pseudo-decisions; the same opponents sit at the table across games, as in real play).
+- **Table prior** (`select=64+smargin=0.5+tprior=5`), paired vs no opponent model:
+  smart **0.626 (+0.035 ± 0.028)**, greedy **0.804 (+0.089 ± 0.026)**, 3x net 0.291 (−0.003 ± 0.026, neutral).
+  Matches the diagnostic ceilings (0.625 / 0.801) without any benchmark code in the bot, at no cost vs competent
+  opponents. → adopted for the "best" preset.
