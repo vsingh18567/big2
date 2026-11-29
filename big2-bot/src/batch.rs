@@ -329,7 +329,7 @@ pub fn history_loglik_batch(
     worlds: &[[u64; 4]],
     bufs: &mut BatchBufs,
 ) -> Vec<f32> {
-    history_loglik_per_player(model, info, hist, worlds, bufs).iter().map(|r| r.iter().sum()).collect()
+    history_loglik_per_player(model, info, hist, worlds, bufs).0.iter().map(|r| r.iter().sum()).collect()
 }
 
 /// Per world, per player: log-likelihood of that player's non-forced public actions under `model`.
@@ -339,7 +339,7 @@ pub fn history_loglik_per_player(
     hist: &[crate::info::Action],
     worlds: &[[u64; 4]],
     bufs: &mut BatchBufs,
-) -> Vec<[f32; 4]> {
+) -> (Vec<[f32; 4]>, [f32; 4]) {
     let sd = if model.ext { crate::features::ext_state_dim() } else { state_dim() };
     let ad = action_dim();
     let me = info.me as usize;
@@ -355,6 +355,7 @@ pub fn history_loglik_per_player(
         })
         .collect();
     let mut ll = vec![[0f32; 4]; n];
+    let mut decisions = [0f32; 4];
     let mut legal = Vec::with_capacity(128);
     let mut states = Vec::new();
     let mut cands = Vec::new();
@@ -402,6 +403,7 @@ pub fn history_loglik_per_player(
                     let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                     let lse = mx + lg.iter().map(|l| (l - mx).exp()).sum::<f32>().ln();
                     ll[wi][p] += (lg[chosen_idx[r]] - lse).max(-14.0);
+                    decisions[p] += 1.0 / n as f32;
                 }
             }
         }
@@ -409,5 +411,5 @@ pub fn history_loglik_per_player(
             g.step(a.mv);
         }
     }
-    ll
+    (ll, decisions)
 }

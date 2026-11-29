@@ -288,3 +288,12 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   Near the diagnostic ceilings vs heuristics, but *worse* vs our own net. Likely cause: the population only contained
   temperature-1 sampled nets, while the eval opponent plays argmax (a deterministic style the model never saw).
   → pop3/pop4 add argmax nets (h120, i40, g60, a140) to the population; retraining (opp_v2).
+- opp_v2 (population incl. argmax nets), mixonly: smart +0.030 ± 0.029, greedy +0.073 ± 0.027, random +0.008 ± 0.021;
+  vs 3x net g60 still −0.023 ± 0.028.
+- Per-opponent Bayesian model selection (`select=64`: log-mean-exp over 64 worlds of each opponent's history likelihood
+  under roll256 vs the opponent model): vs 3x net −0.016 ± 0.027 — better, still negative.
+- Why: per-decision NLL (pop4 held-out) roll256 vs opp model — heuristics: smart 1.854 vs 0.494, greedy 2.760 vs 0.501,
+  random 4.372 vs 1.962 (opp model better by 1.4–2.4 nats/decision); nets: −0.24 … +0.12. The opp model *does* fit
+  some nets slightly better, but a sharper model of a competent player is a worse rollout policy (same effect as
+  teacher vs student). → margin of 0.5 nats per observed decision (`smargin=0.5`): opp model only for clearly
+  non-self-like players.

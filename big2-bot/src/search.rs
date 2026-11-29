@@ -56,6 +56,8 @@ pub struct SearchConfig {
     pub select: usize,
     /// Log-likelihood margin the opponent model must win by.
     pub select_margin: f32,
+    /// Weight of the table prior, in pseudo-decisions (0 = per-game selection only).
+    pub prior_k: f32,
 }
 
 impl Default for SearchConfig {
@@ -80,6 +82,7 @@ impl Default for SearchConfig {
             mix_only: false,
             select: 0,
             select_margin: 0.0,
+            prior_k: 0.0,
         }
     }
 }
@@ -91,6 +94,13 @@ pub struct SearchAgent {
     pub opp_models: Vec<Arc<Model>>,
     /// Seat → model chosen by the last model-selection step (0 = rollout net, 1 = opponent model).
     pub last_choice: [u8; 4],
+    /// Table prior for model selection: smoothed per-decision log-likelihood advantage of the opponent
+    /// model over the rollout net, pooled over opponents in previous games.
+    pub table_rate: f32,
+    pub table_seen: bool,
+    game_rates_sum: f32,
+    game_rates_n: u32,
+    last_hist_len: usize,
     pub cfg: SearchConfig,
     pub label: String,
     pub last_stats: Vec<(u32, f32, f32, f32)>,
@@ -373,18 +383,51 @@ impl Agent for SearchAgent {
             if !hist.is_empty() {
                 let ws: Vec<[u64; 4]> = (0..cfg.select).map(|_| sample_world(info, rng)).collect();
                 let mut bufs = crate::batch::BatchBufs::default();
-                let a = crate::batch::history_loglik_per_player(&self.roll_model, info, hist, &ws, &mut bufs);
-                let b = crate::batch::history_loglik_per_player(&self.opp_models[0], info, hist, &ws, &mut bufs);
+                let (a, nd) = crate::batch::history_loglik_per_player(&self.roll_model, info, hist, &ws, &mut bufs);
+                let (b, _) = crate::batch::history_loglik_per_player(&self.opp_models[0], info, hist, &ws, &mut bufs);
                 let lme = |rows: &[[f32; 4]], p: usize| {
                     let mx = rows.iter().map(|r| r[p]).fold(f32::NEG_INFINITY, f32::max);
                     mx + (rows.iter().map(|r| ((r[p] - mx) as f64).exp()).sum::<f64>() / rows.len() as f64).ln() as f32
                 };
+                // New game detected: fold the previous game's per-decision advantages into the table prior.
+                if hist.len() < self.last_hist_len && self.game_rates_n > 0 {
+                    let r = self.game_rates_sum / self.game_rates_n as f32;
+                    self.table_rate = if self.table_seen { 0.7 * self.table_rate + 0.3 * r } else { r };
+                    self.table_seen = true;
+                }
+                self.game_rates_sum = 0.0;
+                self.game_rates_n = 0;
+                let k = if self.table_seen { cfg.prior_k } else { 0.0 };
                 for p in 0..4 {
-                    if p != info.me as usize && lme(&b, p) > lme(&a, p) + cfg.select_margin {
+                    if p == info.me as usize {
+                        continue;
+                    }
+                    let adv = lme(&b, p) - lme(&a, p);
+                    if nd[p] >= 1.0 {
+                        self.game_rates_sum += adv / nd[p];
+                        self.game_rates_n += 1;
+                    }
+                    // Margin is per observed (non-forced) decision; the table prior counts as `k` extra decisions.
+                    if adv + k * self.table_rate > cfg.select_margin * (nd[p] + k) {
+                        choice[p] = 1;
+                    }
+                }
+            } else if self.table_seen && self.table_rate > cfg.select_margin {
+                // First decision of a game: only the table prior is available.
+                for p in 0..4 {
+                    if p != info.me as usize {
                         choice[p] = 1;
                     }
                 }
             }
+            if hist.len() < self.last_hist_len && hist.is_empty() && self.game_rates_n > 0 {
+                let r = self.game_rates_sum / self.game_rates_n as f32;
+                self.table_rate = if self.table_seen { 0.7 * self.table_rate + 0.3 * r } else { r };
+                self.table_seen = true;
+                self.game_rates_n = 0;
+                self.game_rates_sum = 0.0;
+            }
+            self.last_hist_len = hist.len();
             self.last_choice = choice;
             Some(choice)
         } else {
@@ -505,6 +548,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             "mixonly" => cfg.mix_only = v == "1",
             "select" => cfg.select = v.parse().unwrap(),
             "smargin" => cfg.select_margin = v.parse().unwrap(),
+            "tprior" => cfg.prior_k = v.parse().unwrap(),
             other => panic!("unknown search option {other}"),
         }
     }
@@ -520,5 +564,5 @@ pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) ->
     let model = cache.get(&net);
     let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
     let opp_models = mix.iter().map(|p| cache.get(p)).collect();
-    SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], cfg, label: spec.to_string(), last_stats: Vec::new() }
+    SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], table_rate: 0.0, table_seen: false, game_rates_sum: 0.0, game_rates_n: 0, last_hist_len: 0, cfg, label: spec.to_string(), last_stats: Vec::new() }
 }
