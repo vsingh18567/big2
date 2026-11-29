@@ -216,7 +216,8 @@ fn worker(model: Arc<Model>, cache: ModelCache, cfg: &SelfPlayConfig, games: usi
         }
         tr.games += 1;
     }
-    debug_assert_eq!(tr.states.len(), tr.chosen.len() * sd);
+    debug_assert_eq!(tr.states.len(), tr.chosen.len() * net.model.input_dim());
+    let _ = sd;
     tr
 }
 

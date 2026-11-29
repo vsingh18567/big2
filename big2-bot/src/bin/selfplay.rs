@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use big2_bot::agent::ModelCache;
 use big2_bot::args::Args;
-use big2_bot::features::{action_dim, state_dim};
+use big2_bot::features::action_dim;
 use big2_bot::nn::Model;
 use big2_bot::npy::write_npy;
 use big2_bot::selfplay::{SelfPlayConfig, run_selfplay};
@@ -41,6 +41,7 @@ fn main() {
     };
     let t0 = std::time::Instant::now();
     let model = Arc::new(Model::load(&weights));
+    let sd = model.input_dim();
     let mut cache = ModelCache::default();
     for (s, _) in &cfg.pool {
         if let Some(p) = s.strip_prefix("net:") {
@@ -52,7 +53,7 @@ fn main() {
     let m = tr.cand_count.iter().map(|&c| c as usize).sum::<usize>();
     std::fs::create_dir_all(&out).unwrap();
     let p = |f: &str| format!("{out}/{f}");
-    write_npy(p("states.npy"), &tr.states, &[n, state_dim()]).unwrap();
+    write_npy(p("states.npy"), &tr.states, &[n, sd]).unwrap();
     write_npy(p("cands.npy"), &tr.cands, &[m, action_dim()]).unwrap();
     write_npy(p("cand_start.npy"), &tr.cand_start, &[n]).unwrap();
     write_npy(p("cand_count.npy"), &tr.cand_count, &[n]).unwrap();

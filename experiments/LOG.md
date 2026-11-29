@@ -324,3 +324,13 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
 Policy input = state features + the three opponents' public style vectors (510 dims). Warm start from ppo_i (it280) with
 zero-initialised weights for the 33 new inputs (verified: identical play, 651/1200 wins both). PPO fine-tune with the
 ppo_i pool, so the fast network can learn style-dependent play (it cannot use the search's opponent model).
+- candA (opp_v3 instead of v2): smart −0.003 ± 0.024, greedy −0.010 ± 0.020, 3x net −0.004 ± 0.027 → no change.
+- candB (opp_v3 + stronger net for my seat, roll256 for self-like opponents): smart +0.001, greedy +0.016 ± 0.020,
+  3x net −0.015 ± 0.028 → no clear gain. **Search config frozen**: root = fast net, rollouts roll256, opponent model
+  opp_v2 with per-opponent selection (margin 0.5/decision) and table prior (5), k 8, minp 0.01, lw 0.02,
+  950 ms on 14 threads.
+- **BUG (23:05)**: the first ppo_s run trained from scratch (it0 entropy 1.42, value EV 0.00; smart 0.40–0.43 by it40)
+  because a leftover `if a.opp_style ...: pass` in train.py swallowed the `elif a.init:` branch. Fixed and relaunched
+  from ppo_i it300 (it0 entropy now 0.275, as expected). Other runs were launched before the edit (ppo_k it0 entropy
+  0.311 confirms its warm start).
+- ppo_i finished (it299: 0.548 / 0.752 / 0.916); ppo_k it199: 0.556 / 0.750 / 0.907 (500-deal in-training evals).

@@ -174,8 +174,6 @@ def main():
         opt.load_state_dict(ck["opt"])
         start_iter = ck["iter"] + 1
         snapshots = [Path(s) for s in ck["snapshots"]]
-    if a.opp_style and not snapshots and a.init:
-        pass
     elif a.init:
         from big2.bot.model import load_state_padded
         ck = torch.load(a.init, map_location="cpu")
