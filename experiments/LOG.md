@@ -431,3 +431,11 @@ search effectively evaluated ~2 deals. This explains every earlier belief result
 tempering (`bbeta<0` = choose the largest beta ≤ 1 with ESS ≥ |bbeta|·pool; typical beta ≈ 0.05–0.12).
 - rollouts s200 + belief=8 + bbeta=−0.25: **0.2825** vs 0.2706 without belief (+0.012 ± 0.019). Promising; larger
   test on a fresh seed queued (gs4).
+- gs4 (fresh seed 6, 500 deals = 2000 games, rollouts s200, paired vs no belief = 0.2930):
+  belief=8 bbeta=−0.25 **0.3045 (+0.0115 ± 0.0164)**; bbeta=−0.1 0.3010 (+0.008 ± 0.017).
+  Also gs3 roll256 rollouts + belief=8 bbeta=−0.25: 0.2812 vs 0.2637 (+0.0175 ± 0.0189).
+  Pooled over the three ESS-0.25 comparisons (5200 paired games): **≈ +1.3 ± 1.0 points vs 3x the shipped net** —
+  the first search change that clearly helps against strong opponents (search's whole gain over the bare net here is
+  ~+2–4). Cost: ~4x per decision at 256 worlds (likelihood of the whole history for 8x256 candidate deals);
+  now multi-threaded in time mode. Next: check vs smart with the opponent model (gs5), then adopt.
+- ppo_w (4x1024) in-training eval flat through it159: vs 3x s200 0.250–0.261, vs 3x k200 0.254–0.262, smart ~0.56.

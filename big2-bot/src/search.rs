@@ -236,10 +236,28 @@ impl SearchAgent {
         // Importance resampling: draw belief*n uniform worlds, weight by tempered policy likelihood of history.
         let m = n * self.cfg.belief;
         let pool: Vec<[u64; 4]> = (0..m).map(|_| sample_world(info, rng)).collect();
-        let mut bufs = crate::batch::BatchBufs::default();
         // Likelihood model: the learned opponent model if configured, else the rollout policy.
         let lmodel = self.opp_models.first().unwrap_or(&self.roll_model).clone();
-        let ll = crate::batch::history_loglik_batch(&lmodel, info, hist, &pool, &mut bufs);
+        let nt = self.cfg.threads.max(1).min(m.div_ceil(64));
+        let ll: Vec<f32> = if nt <= 1 {
+            let mut bufs = crate::batch::BatchBufs::default();
+            crate::batch::history_loglik_batch(&lmodel, info, hist, &pool, &mut bufs)
+        } else {
+            let chunk = m.div_ceil(nt);
+            std::thread::scope(|sc| {
+                let hs: Vec<_> = pool
+                    .chunks(chunk)
+                    .map(|c| {
+                        let lm = &lmodel;
+                        sc.spawn(move || {
+                            let mut bufs = crate::batch::BatchBufs::default();
+                            crate::batch::history_loglik_batch(lm, info, hist, c, &mut bufs)
+                        })
+                    })
+                    .collect();
+                hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+            })
+        };
         let ll64: Vec<f64> = ll.iter().map(|&l| l as f64).collect();
         let w = temper_weights(&ll64, self.cfg.bbeta);
         let total: f64 = w.iter().sum();
