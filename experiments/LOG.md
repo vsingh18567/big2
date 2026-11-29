@@ -405,10 +405,29 @@ used heuristic-heavy pools — the heuristic-pool training did not trade away st
 From ppo_s it200 (style-aware). Pool: self 0.3, own past 0.25, k200 0.1, i300 0.05, h120 0.05, smart 0.1, greedy
 0.075, random 0.075 (75% networks). lr 1e-4→2e-5, 400 iters. In-training eval vs 3x s200, 3x k200, smart.
 
-### E15 ppo_w — 4x1024 tower via function-preserving widening (2026-11-29 03:25)
+### E15 ppo_w — 4x1024 tower via function-preserving widening (2026-11-29 02:51)
 `experiments/widen.py`: Net2Net widening of ppo_s it200 (3x512 / joint 256 / head 128 → 4x1024 / joint 512 / head 256;
 copied units split their outgoing weights, the 4th layer is an identity map — exact after ReLU). Verified exact
 (max |Δlogit| 8e-5; identical wins on 2000 games vs smart). Noise 0.003 on incoming weights to break symmetry
 (no measurable strength change). PPO with the ppo_t pool (+ s200 itself 0.05), lr 5e-5→1e-5, 300 iters,
 ≈28 s/iter under load (vs ≈10 s for 3x512). Rationale: the 3x512 net has plateaued (SWA, longer runs, pools all flat),
 so capacity is the untested lever; widening avoids the distillation loss that sank E10 (student 0.516 vs teacher 0.533).
+- ppo_t stopped at it211 (2026-11-29 03:30): in-training eval vs 3x k200 flat at 0.254–0.260 (it19–159), smart
+  0.558–0.565. No gain from the 75%-network pool over ppo_s.
+
+### S12 search vs strong opponents (root = shipped policy s200, 256 worlds, lw 0; vs 3x s200; 400 deals seed 5 = 1600 games) (2026-11-29 02:39)
+| variant | win | paired Δ |
+|---|---:|---:|
+| net only (reference) | 0.250 | |
+| rollouts roll256 (shipped) | 0.264 | ref |
+| rollouts s200 (= exact model of these opponents) | 0.271 | +0.007 ± 0.020 vs roll256 |
+| roll256 + opponent model + selection (shipped `best`) | 0.270 | ≈ +0.006 |
+| roll256 + belief=1 (fixed beta 1) | **0.216** | −0.048 |
+Search gains only +1.4–2 points over the bare net vs equal-strength nets (vs +4.4 when the root was the weaker g60).
+
+**Bug found in belief weighting** (2026-11-29 03:05): with full-history likelihoods (sharp policy, |logit| ~18) and
+fixed beta = 1, the importance weights collapse — median ESS ≈ 2 of a 512-world pool (`B2_BELIEF_DIAG=1`), so the
+search effectively evaluated ~2 deals. This explains every earlier belief result being negative. Fix: adaptive
+tempering (`bbeta<0` = choose the largest beta ≤ 1 with ESS ≥ |bbeta|·pool; typical beta ≈ 0.05–0.12).
+- rollouts s200 + belief=8 + bbeta=−0.25: **0.2825** vs 0.2706 without belief (+0.012 ± 0.019). Promising; larger
+  test on a fresh seed queued (gs4).

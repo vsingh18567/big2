@@ -140,6 +140,35 @@ pub fn sample_world(info: &Info, rng: &mut Rng) -> [u64; 4] {
     hands
 }
 
+/// Importance weights exp(beta * (ll - max)). With `bbeta >= 0` beta is fixed; with `bbeta < 0` beta is the
+/// largest value in [0, 1] whose effective sample size is at least `-bbeta` of the pool (adaptive tempering, so a
+/// few very likely worlds cannot collapse the search onto one deal).
+pub fn temper_weights(ll: &[f64], bbeta: f32) -> Vec<f64> {
+    let mx = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let w_at = |b: f64| -> Vec<f64> { ll.iter().map(|l| (b * (l - mx)).exp()).collect() };
+    if bbeta >= 0.0 {
+        return w_at(bbeta as f64);
+    }
+    let target = (-bbeta as f64).min(1.0) * ll.len() as f64;
+    let ess = |w: &[f64]| {
+        let (s, s2) = w.iter().fold((0.0, 0.0), |(a, b), x| (a + x, b + x * x));
+        s * s / s2.max(1e-300)
+    };
+    let w1 = w_at(1.0);
+    if ess(&w1) >= target {
+        return w1;
+    }
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..30 {
+        let mid = 0.5 * (lo + hi);
+        if ess(&w_at(mid)) >= target { lo = mid } else { hi = mid }
+    }
+    if std::env::var_os("B2_BELIEF_DIAG").is_some() {
+        eprintln!("belief beta={lo:.4} ess(1)={:.1} n={}", ess(&w1), ll.len());
+    }
+    w_at(lo)
+}
+
 struct Roller {
     eval: NetEval,
     legal: Vec<u32>,
@@ -211,9 +240,8 @@ impl SearchAgent {
         // Likelihood model: the learned opponent model if configured, else the rollout policy.
         let lmodel = self.opp_models.first().unwrap_or(&self.roll_model).clone();
         let ll = crate::batch::history_loglik_batch(&lmodel, info, hist, &pool, &mut bufs);
-        let beta = self.cfg.bbeta;
-        let mx = ll.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let w: Vec<f64> = ll.iter().map(|l| (beta as f64 * (l - mx) as f64).exp()).collect();
+        let ll64: Vec<f64> = ll.iter().map(|&l| l as f64).collect();
+        let w = temper_weights(&ll64, self.cfg.bbeta);
         let total: f64 = w.iter().sum();
         // Systematic resampling.
         let mut out = Vec::with_capacity(n);
@@ -453,8 +481,7 @@ impl Agent for SearchAgent {
                         (0..4).filter(|&p| p != me).map(|p| if choice[p] == 1 { b[w][p] } else { a[w][p] } as f64).sum::<f64>()
                     })
                     .collect();
-                let mx = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-                let wts: Vec<f64> = ll.iter().map(|l| (cfg.bbeta as f64 * (l - mx)).exp()).collect();
+                let wts = temper_weights(&ll, cfg.bbeta);
                 let n = if cfg.time_ms > 0.0 { cfg.pool } else { cfg.worlds };
                 let total: f64 = wts.iter().sum();
                 let step = total / n as f64;
