@@ -2,6 +2,9 @@
 
 Started 2026-11-28 17:54 EST. Deadline ~2026-11-29 12:54 EST. Hardware: M5 Pro (5P+10E cores, 24 GB), MPS.
 
+Timestamps (EST): "(YYYY-MM-DD HH:MM)" = when the experiment started; "(logged …)" = backfilled from the
+git commit time of that entry (within minutes of when the result was recorded).
+
 ## Goal
 Strongest 4-player Big 2 bot. Primary metric: win rate with one bot seat vs 3 copies of a fixed opponent
 (random / greedy / smart), seat-balanced. README targets: smart 30%+, greedy 60%+, random 80%+.
@@ -26,21 +29,21 @@ Play-time budget agreed with the user: search allowed at ~1 s/move; also ship a 
 
 ## Experiments
 
-### E1 ppo_a — PPO baseline (18:08)
+### E1 ppo_a — PPO baseline (2026-11-28 18:08)
 3x512 tower, joint 256 + head 128. 8000 games/iter, 3 epochs, mb 8192, lr 3e-4, ent 0.01, temp 1, lam 0.95,
 loser reward -0.5*cards/13, pool self 0.8 / smart 0.05 / greedy 0.05 / past-snapshots 0.1.
 - Learns very fast: it10 smart 0.42 / greedy 0.61 / random 0.86 (500 duplicate deals = 2000 games each).
 - Then plateaus vs heuristics: it20–80 smart 0.45–0.47, greedy 0.59–0.61, random 0.82–0.86. Entropy collapses to ~0.35 by it50.
 - Self-play progress is real but slow: it80 vs 3x it20 = 0.276 [0.263, 0.290]; vs 3x it40 = 0.267.
 
-### E2 ppo_b — loser card penalty 0.1 instead of 0.5 (18:12)
+### E2 ppo_b — loser card penalty 0.1 instead of 0.5 (2026-11-28 18:12)
 Same as ppo_a otherwise (seed 2). Early evals similar (it29 smart 0.445).
 
-### Harness checks
+### Harness checks (logged 2026-11-28 18:30)
 - `big2/bot/harness.py` adapter (rebuilds public history from the 16-slot window) reproduces the Rust eval exactly:
   net:a40 vs smart, 400 games seed 7 → 0.49 / reward 0.3323 in both.
 
-### S1 search scaling (a40 = ppo_a it40 snapshot, vs 3x smart, 200 duplicate deals)
+### S1 search scaling (a40 = ppo_a it40 snapshot, vs 3x smart, 200 duplicate deals) (logged 2026-11-28 18:30)
 | bot | win | ms/dec (1 thread) |
 |---|---:|---:|
 | net argmax | 0.461 | 0.08 |
@@ -51,16 +54,16 @@ Batched lockstep rollouts with Accelerate sgemm: 6.6x faster per rollout (32 wor
 | search 128 worlds k6 batch64 rtemp 0.5 | 0.546 | 209 |
 → Search is a large win (+8.8 pts over the same net) and scales with worlds; rollout temperature 0.5 vs 1.0 is a wash.
 
-### E2 result
+### E2 result (logged 2026-11-28 18:30)
 ppo_b (loser penalty 0.1) tracked ppo_a closely (it69 smart 0.479 vs ppo_a it69 0.470): no clear effect. Stopped at it69
 to free the GPU for E3.
 
-### E3 ppo_c — privileged critic (18:33)
+### E3 ppo_c — privileged critic (2026-11-28 18:33)
 Separate training-only critic sees state + the 3 hidden hands (156 bits); GAE recomputed in Python from critic values.
 Policy (and its own value head, used for search truncation) remain information-legal. Otherwise = ppo_a.
 Hypothesis: lower-variance advantages → faster PPO progress past the it20–100 plateau.
 
-### X0 expert iteration round 0 (18:30)
+### X0 expert iteration round 0 (2026-11-28 18:30)
 `gen_exit`: self-play where learner seats use search (64 worlds, k6, minp 0.01) on ppo_a it100; records per-candidate
 search Q. `distill.py`: CE toward softmax(Q/tau) + value MSE toward mix of outcome and search value.
 - Round 0 data: 3000 games, 42,850 searched decisions (minp 0.01 skips ~60% of decisions), 457 s on 8 threads
@@ -70,20 +73,20 @@ search Q. `distill.py`: CE toward softmax(Q/tau) + value MSE toward mix of outco
   Diagnosis: 64-world Q estimates have SE ≈ 0.075 per candidate vs typical Q gaps of a few hundredths, so
   softmax(Q/0.05) targets are mostly noise; 43k decisions is also small. Shelved; revisit with more worlds/decision.
 
-### Time-budget search
+### Time-budget search (logged 2026-11-28 18:45)
 `ms=1000+threads=14+batch=16`: ~3000 worlds per searched decision under load, 980 ms mean / 1065 ms max
 (adaptive stop predicts the next chunk's duration).
 
-### Misc (18:40)
+### Misc (2026-11-28 18:40)
 - `show` viewer: it120 net plays sensibly (pairs off low cards, saves 2♣ for control, passes correctly).
 - Rollout cost: network ≈70% of rollout time with the 3x512 net (random-weight timing: 3x512 340 ms, 2x256 222 ms,
   2x128 99 ms per 128-world decision). → distilling a 2x256 rollout net (`distill_policy.py`, run roll256).
 - GPU only ~55% utilised with 2 PPO runs + distill: learners are launch-overhead bound, so extra runs are cheap.
 
-### E4 ppo_d — bigger net (18:42)
+### E4 ppo_d — bigger net (2026-11-28 18:42)
 4x1024 tower, joint 512, head 256; otherwise ppo_a. ~5x inference cost; iteration ~60 s under load (vs ~8–20 s).
 
-### S2 search variants (a40, vs 3x smart, 200 duplicate deals = 800 games; uniform-world baseline 0.549)
+### S2 search variants (a40, vs 3x smart, 200 duplicate deals = 800 games; uniform-world baseline 0.549) (logged 2026-11-28 19:16)
 | variant | win | ms/dec |
 |---|---:|---:|
 | 512 worlds k6 | **0.581** [0.547, 0.615] | 1437 |
@@ -96,20 +99,20 @@ weights collapse onto few worlds (low ESS) and the model is wrong. Dropped.
 | depth=3 | 0.553 | 292 |
 → Value-head truncation loses at depth 1 and saves little at depth 3: keep full rollouts.
 
-### PPO status (19:00)
+### PPO status (2026-11-28 19:00)
 - ppo_a it189: smart 0.487 / greedy 0.616 / random 0.829 — plateau since ~it100; random slowly dropping (narrowing).
 - ppo_c (privileged critic) it69 0.470 = ppo_a it69 0.470; critic EV 0.43 ≈ actor EV → returns dominated by future-play
   noise, not hidden cards. No benefit so far.
 - ppo_d (4x1024) it29 0.449 vs ppo_a it29 0.468, 2x slower per iteration → stopped.
 - 3 concurrent learners slow every iteration to ~30 s (GPU 3-way share + CPU load from search evals/generation).
 
-### E5 ppo_e — diverse pool fine-tune from ppo_a it180 (19:02)
+### E5 ppo_e — diverse pool fine-tune from ppo_a it180 (2026-11-28 19:02)
 pool self 0.6 / smart 0.1 / greedy 0.05 / random 0.05 / past 0.2, entropy 0.02.
 | k=10 | 0.548 | 558 |
 | k=3 | 0.551 | 225 |
 → k (number of top-prior candidates searched) 3/6/10 all equal within noise.
 
-### S3 rollout net (root a140 = ppo_a it140; vs smart, 200 deals)
+### S3 rollout net (root a140 = ppo_a it140; vs smart, 200 deals) (logged 2026-11-28 19:16)
 | config | win | ms/dec |
 |---|---:|---:|
 | 128 worlds, rollouts with a140 (3x512) | 0.551 | 438 |
@@ -118,15 +121,15 @@ pool self 0.6 / smart 0.1 / greedy 0.05 / random 0.05 / past 0.2, entropy 0.02.
 → Distilled rollout net ≈ same strength per world at ~3x the speed. (a140 vs a40 as root: 0.551 vs 0.549 — a slightly
 stronger net adds little; worlds matter more.)
 
-### E5/E6 results (19:17)
+### E5/E6 results (2026-11-28 19:17)
 - ppo_e (diverse pool, from ppo_a it180): it39 smart **0.516** / greedy **0.661** / random 0.850 (ppo_a it229: 0.483 / 0.632 / 0.826).
   Not just exploitation: ppo_e it40 vs 3x ppo_a it220 = 0.258 [0.247, 0.269]; ppo_a vs 3x ppo_e = 0.246.
 - ppo_f (lr 1e-4→2e-5, 16k games/iter, mb 16384, from ppo_a it200): it9 smart 0.500 / greedy 0.644 — LR was too high.
 - ppo_a stopped at it~230 (plateau).
 
-### E7 ppo_g — diverse pool + annealed lr, from ppo_e it40 (19:18)
+### E7 ppo_g — diverse pool + annealed lr, from ppo_e it40 (2026-11-28 19:18)
 
-### X1 expert iteration round 1 (19:20)
+### X1 expert iteration round 1 (2026-11-28 19:20)
 Data: g0 (43k decisions) + 2 chunks of 128-world search on ppo_a it160 (54k) = 97k decisions; search player vs pool 0.59–0.65.
 Init ppo_a it160 (smart 0.486 / greedy 0.620 / random —).
 | tau | val agree | smart | greedy | random |
@@ -141,13 +144,13 @@ the opponent model saturates; the network quality is the remaining lever.
 - Batched inference now uses sgemm for the u8 input layers too (sparse axpy was the hotspot): ~2x faster rollouts.
   Time mode: ~5300 worlds per decision in 500 ms on 8 threads (under load). VECLIB_MAXIMUM_THREADS makes no difference.
 
-### PPO status (19:30)
+### PPO status (2026-11-28 19:30)
 - ppo_g it19: smart **0.518** / greedy **0.672** / random 0.852 (best). ppo_e it79 0.498 / 0.666; ppo_f it39 0.503 / 0.657.
 - ppo_f stopped (dominated by ppo_g). New: ppo_h = ppo_g recipe from ppo_g it20 with loser penalty 0.1.
 | 2048 worlds, roll256 | 0.569 [0.534, 0.603] | 1156 |
 → Saturated at ≈0.57 for this net (1024 → 2048 no change).
 
-### S4 search outcome weight lw (root a140, roll256, 256 worlds, vs smart 200 deals)
+### S4 search outcome weight lw (root a140, roll256, 256 worlds, vs smart 200 deals) (logged 2026-11-28 19:53)
 | lw (loser outcome = -lw*cards/13) | win | avg reward |
 |---|---:|---:|
 | 0.5 | 0.556 | — |
@@ -157,18 +160,18 @@ the opponent model saturates; the network quality is the remaining lever.
 Paired (same deals, `experiments/paired.py`): lw=0 − lw=0.5 = **+0.023 ± 0.018** (significant); lw=0 − lw=0.2 = +0.011 ± 0.013.
 → Final search uses lw=0.02.
 
-### S5 time-budget pruning (ms=250 single thread, minp 0.01, lw 0.5)
+### S5 time-budget pruning (ms=250 single thread, minp 0.01, lw 0.5) (logged 2026-11-28 19:53)
 no prune 0.545, prune z=2 0.541; paired −0.004 ± 0.017 → no effect; keep it off by default (simpler).
 Pairing on duplicate deals shrinks CIs from ±3.5 to ±1.3–1.8 points for 800 games.
 
-### D1 diagnostic: value of a perfect opponent model (NOT used by the bot)
+### D1 diagnostic: value of a perfect opponent model (NOT used by the bot) (logged 2026-11-28 19:53)
 Rollouts where opponents play the actual `smart` heuristic (128 worlds, a140 root, roll256 for my own moves):
 **0.625** [0.591, 0.658] vs ≈0.55 with our policy as the opponent model. A correct opponent model is worth ≈+7 points
 vs this benchmark, and is also why belief weighting with our policy hurt (wrong likelihood model). Hard-coding the
 benchmark heuristic into the bot would be fitting the test rather than playing better Big 2, so it is excluded;
 online opponent modelling is the natural next step beyond this project.
 
-### S6 root vs rollout net (vs smart, 256 worlds, lw 0; paired vs a140 root + roll256 rollouts = 0.579)
+### S6 root vs rollout net (vs smart, 256 worlds, lw 0; paired vs a140 root + roll256 rollouts = 0.579) (logged 2026-11-28 20:11)
 | root | rollouts | win | paired Δ |
 |---|---|---:|---:|
 | g60 (ppo_g it60, net-only 0.52) | rollg60 (2x256 from g60) | 0.549 | −0.030 ± 0.029 |
@@ -182,15 +185,15 @@ Rollout temperature (root g60, paired vs roll256 rtemp 1 = 0.586): roll256 rtemp
 +0.005 ± 0.028; big g60 net as rollout policy at rtemp 1.5: −0.028 ± 0.029. → Temperature is not the explanation;
 the small a140-distilled student is simply a better rollout/opponent model than the big nets or the g60 student.
 
-### PPO status (20:15)
+### PPO status (2026-11-28 20:15)
 ppo_g it109 0.520 / 0.690 / 0.865; ppo_h (loser penalty 0.1) it69 0.521 / 0.698 / 0.879; ppo_e it219 0.505 / 0.678 / 0.848.
 Net-only already beats all README targets (30 / 60 / 80). Net-only plateau ≈0.52 vs smart.
 
-### S7 rollout-opponent mixtures (queued 20:15)
+### S7 rollout-opponent mixtures (queued 20:15) (logged 2026-11-28 20:25)
 `mix=A|B`: per world, each opponent seat is played by a model drawn from {rollnet, A, B}; `mixonly=1`: opponents only
 from the mix list (rollnet plays my seat). roll256_a40 student (teacher ppo_a it40): net-only 0.455.
 
-### X2 expert iteration round 2 (20:16)
+### X2 expert iteration round 2 (2026-11-28 20:16)
 Search is now ~10x cheaper (roll256 rollouts + sgemm): 256 worlds ≈ 40 ms/decision/thread. Generating 40 chunks x 4000
 games with root ppo_h it60, rollouts roll256, 256 worlds, k6, minp 0.01, lw 0; pool self 0.6 / smart 0.15 / greedy 0.1 /
 random 0.05 / a140 net 0.1; 8 threads.
@@ -204,7 +207,7 @@ Results (root g60, 256 worlds, lw 0; paired vs rollnet roll256 = 0.586):
 After the fix (root g60, paired vs roll256 = 0.586): mix roll256+rolla40 0.589 (+0.003 ± 0.025); g60 for my seat +
 roll256 opponents (mixonly) 0.571 (−0.015 ± 0.027). → No gain from opponent-model mixtures. Final rollout policy: roll256.
 
-### S8 search vs other opponents (root g60, roll256, 256 worlds, lw 0; 200 deals, seed 5)
+### S8 search vs other opponents (root g60, roll256, 256 worlds, lw 0; 200 deals, seed 5) (logged 2026-11-28 20:46)
 | opponent | net-only g60 | search | Δ |
 |---|---:|---:|---:|
 | smart | 0.52 | 0.586 | ≈+7 |
@@ -213,15 +216,15 @@ roll256 opponents (mixonly) 0.571 (−0.015 ± 0.027). → No gain from opponent
 → Search helps far less vs greedy/random: rollouts model opponents as our (competent) policy, which matches smart
 better than greedy (always lowest) or random. Testing blending the net prior into the final choice
 (score = Q + c·log prior), since the net was trained against these heuristics.
-### E9 ppo_i — heavier heuristic pool (self 0.3 / smart 0.2 / greedy 0.15 / random 0.15 / past 0.2) from ppo_h it80 (20:50)
+### E9 ppo_i — heavier heuristic pool (self 0.3 / smart 0.2 / greedy 0.15 / random 0.15 / past 0.2) from ppo_h it80 (2026-11-28 20:50)
 | 3x net g60 (our own strong policy) | 0.25 (parity) | **0.294** [0.263, 0.326] | +4.4 |
 → Search is also clearly stronger than equal-strength network opponents (≈17% relative), not just vs heuristics.
 
-### PPO status (21:00)
+### PPO status (2026-11-28 21:00)
 ppo_h it119 0.531 / 0.697 / 0.883; ppo_i it19 0.530 / 0.708 / 0.886; ppo_g it189 0.518 / 0.698 / 0.864 → ppo_g stopped.
 ExIt round 2: 4 chunks, 165k searched decisions in 37 min (search player vs pool ≈0.60).
 
-### S9 blend net prior into the final choice (score = Q + c·log prior), paired vs c=0
+### S9 blend net prior into the final choice (score = Q + c·log prior), paired vs c=0 (logged 2026-11-28 21:02)
 | opp | c=0.02 | c=0.05 |
 |---|---:|---:|
 | greedy | +0.023 ± 0.027 | +0.030 ± 0.028 |
@@ -229,21 +232,21 @@ ExIt round 2: 4 chunks, 165k searched decisions in 37 min (search player vs pool
 | smart | −0.011 ± 0.029 | −0.025 ± 0.030 |
 → Trades greedy for smart; no net gain. Keep c=0.
 
-### X2 result (21:05)
+### X2 result (2026-11-28 21:05)
 Distilled 165k round-2 decisions (256-world search with roll256 rollouts) into ppo_h it60 (tau 0.02, eps 0.1, 3 epochs):
 val agree 0.594 → 0.602; net-only smart 0.520 / greedy 0.695 / random 0.887 vs base 0.521 / 0.691 / 0.883 → **no gain**.
 The net already agrees with search where search is confident; the disagreements are near-ties dominated by rollout
 noise, so there is little learnable signal. ExIt abandoned; generation stopped to free CPU.
 
-### D2 opponent-model ceilings vs greedy / random (diagnostic only, 128 worlds, root g60)
+### D2 opponent-model ceilings vs greedy / random (diagnostic only, 128 worlds, root g60) (logged 2026-11-28 21:06)
 True-heuristic opponent rollouts: greedy **0.801** (vs 0.709 with our policy as the model, ≈+9), random **0.933**
 (vs 0.893, ≈+4). Opponent modelling is the dominant remaining lever against these fixed benchmarks. Learning it
 legitimately would need either revealed hands (not exposed by the simulator) or EM over sampled worlds; out of scope.
 
-### E10 bigger net via warm start (21:05)
+### E10 bigger net via warm start (2026-11-28 21:05)
 Distil ppo_h it120 → 4x1024 / joint 512 / head 256 student (`big_from_h`), then PPO fine-tune with the ppo_h recipe.
 
-### Net-only comparison, 2000 duplicate deals (8000 games/opponent, CI ≈ ±1.1), seed 4242
+### Net-only comparison, 2000 duplicate deals (8000 games/opponent, CI ≈ ±1.1), seed 4242 (logged 2026-11-28 21:06)
 | net | smart | greedy | random |
 |---|---:|---:|---:|
 | ppo_i it40 | **0.534** | **0.745** | **0.893** |
@@ -253,21 +256,21 @@ Distil ppo_h it120 → 4x1024 / joint 512 / head 256 student (`big_from_h`), the
 Head-to-head (8000 games): ppo_i vs 3x ppo_h 0.245 [0.235, 0.254]; ppo_h vs 3x ppo_i 0.256 → ppo_i trades ≈1 pt of
 self-play strength for heuristic exploitation.
 
-### S10 root ppo_i it40 vs ppo_g it60 (roll256, 256 worlds, paired, 200 deals)
+### S10 root ppo_i it40 vs ppo_g it60 (roll256, 256 worlds, paired, 200 deals) (logged 2026-11-28 21:36)
 smart 0.591 (+0.005 ± 0.009), greedy 0.715 (+0.006 ± 0.012), random 0.901 (+0.009 ± 0.007). The root net only chooses
 the candidate set, so a better root adds little. Search currently: **smart 0.591 / greedy 0.715 / random 0.901**.
 
-### Where things stand (21:15)
+### Where things stand (2026-11-28 21:15)
 - Search is saturated in this paradigm (worlds, k, temperature, truncation, mixtures, prior blending all flat).
   The dominant remaining gap is the opponent model (D1/D2), which is deliberately not fitted to the benchmark.
 - Remaining live experiments: warm-started big net (E10), rollout student from ppo_h (rollcmp, 400 deals), continued PPO.
 - Final held-out evaluation (`experiments/final_eval.sh`) planned for ~07:00–08:00.
 
-### S11 rollout student of ppo_h it120 vs roll256 (root i40, 400 deals seed 31, paired)
+### S11 rollout student of ppo_h it120 vs roll256 (root i40, 400 deals seed 31, paired) (logged 2026-11-28 21:36)
 rollh120 0.553 vs roll256 0.576: **−0.023 ± 0.020**. Students of the heuristic-pool nets (g60, h120) are consistently
 worse rollout policies than the a-family student. Keep roll256.
 
-### E11 learned style-conditioned opponent model (21:20)
+### E11 learned style-conditioned opponent model (2026-11-28 21:20)
 Motivation: D1/D2 show the opponent model is the dominant lever. Instead of hard-coding the benchmark heuristics, learn
 a single opponent model by behaviour cloning on a *population* (our nets ppo_h/ppo_i/ppo_a-it40/roll256 sampled at
 temp 1, plus smart/greedy/random — the same kind of exposure the PPO pool already has), conditioned on public
@@ -309,7 +312,7 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   smart **0.626 (+0.035 ± 0.028)**, greedy **0.804 (+0.089 ± 0.026)**, 3x net 0.291 (−0.003 ± 0.026, neutral).
   Matches the diagnostic ceilings (0.625 / 0.801) without any benchmark code in the bot, at no cost vs competent
   opponents. → adopted for the "best" preset.
-### E12 ppo_k — from ppo_i it160, pool self 0.25 / smart 0.25 / greedy 0.15 / random 0.15 / past 0.2, lr 5e-5→1e-5 (22:01). ppo_h stopped (plateau ≈0.533 / 0.70 / 0.88).
+### E12 ppo_k — from ppo_i it160, pool self 0.25 / smart 0.25 / greedy 0.15 / random 0.15 / past 0.2, lr 5e-5→1e-5 (2026-11-28 22:01). ppo_h stopped (plateau ≈0.533 / 0.70 / 0.88).
 - Belief weighting with the *selected* per-opponent models (`select=512+bsel=1+bbeta=0.5`), paired vs sel2:
   smart −0.034 ± 0.028, greedy −0.011 ± 0.025, 3x net −0.006 ± 0.029 → still hurts (resampling costs more world
   diversity than the likelihood information gains). Belief weighting dropped for good.
@@ -320,7 +323,7 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   uses the stronger net (candB). opp_v3 = BC on pop1–4 (4.9M decisions, 8 epochs): smart/greedy accuracy
   0.850 / 0.855 (v2: 0.832 / 0.828) (candA).
 
-### E13 ppo_s — style-aware policy (22:50)
+### E13 ppo_s — style-aware policy (2026-11-28 22:50)
 Policy input = state features + the three opponents' public style vectors (510 dims). Warm start from ppo_i (it280) with
 zero-initialised weights for the 33 new inputs (verified: identical play, 651/1200 wins both). PPO fine-tune with the
 ppo_i pool, so the fast network can learn style-dependent play (it cannot use the search's opponent model).
@@ -337,10 +340,21 @@ ppo_i pool, so the fast network can learn style-dependent play (it cannot use th
 - Full-budget check (950 ms x 14 threads, sequential games, vs smart, deals 0–99 of seed 5): 0.593 vs the 256-world
   fixed config on the same 400 games 0.598 (−0.005 ± 0.035) → saturated; the 1 s budget is ample.
 
-### Final fast-net selection (2000 duplicate deals = 8000 games per opponent, seed 4242, CI ≈ ±1.1)
+### Final fast-net selection (2000 duplicate deals = 8000 games per opponent, seed 4242, CI ≈ ±1.1) (logged 2026-11-28 23:33)
 | net | smart | greedy | random | vs 3x ppo_h it120 |
 |---|---:|---:|---:|---:|
 | ppo_i it300 | 0.562 | 0.783 | 0.909 | 0.253 |
 | ppo_k it200 | 0.560 | 0.786 | 0.911 | 0.258 |
 | ppo_s it100 (style-aware) | **0.567** | **0.789** | 0.909 | **0.260** |
 All within noise; ppo_s marginally best on every axis (and above parity vs the self-play-trained ppo_h).
+
+
+### B1 best-response bracket vs fixed opponents (2026-11-29 01:10)
+User question: what would an optimal ("GTO") bot score vs greedy / random? Vs fixed opponents the relevant ceiling is
+the *best response* (Nash play does not maximise win rate against weak fixed players). Bracketed by `oracle`:
+- Upper bound — perfect-information oracle (sees all hands, knows the policy); exact DFS with failure memoisation,
+  8000 games each (seed 20261129), all solved within budget:
+  greedy **0.947**, smart **0.891**, random **≤ 0.997** (clairvoyant: also knows random's future draws — loose).
+- Lower bound — realisable best-response bot (legal information + known policy): worlds most consistent with the
+  observed opponent moves, every candidate solved exactly per world, play the move winning most worlds.
+  Ballpark vs greedy 0.81 (100 games); full 1000-game runs queued after the final eval (`experiments/br_runs.sh`).
