@@ -229,8 +229,26 @@ ExIt round 2: 4 chunks, 165k searched decisions in 37 min (search player vs pool
 | smart | −0.011 ± 0.029 | −0.025 ± 0.030 |
 → Trades greedy for smart; no net gain. Keep c=0.
 
-### X2 result (21:10)
+### X2 result (21:05)
 Distilled 165k round-2 decisions (256-world search with roll256 rollouts) into ppo_h it60 (tau 0.02, eps 0.1, 3 epochs):
 val agree 0.594 → 0.602; net-only smart 0.520 / greedy 0.695 / random 0.887 vs base 0.521 / 0.691 / 0.883 → **no gain**.
 The net already agrees with search where search is confident; the disagreements are near-ties dominated by rollout
 noise, so there is little learnable signal. ExIt abandoned; generation stopped to free CPU.
+
+### D2 opponent-model ceilings vs greedy / random (diagnostic only, 128 worlds, root g60)
+True-heuristic opponent rollouts: greedy **0.801** (vs 0.709 with our policy as the model, ≈+9), random **0.933**
+(vs 0.893, ≈+4). Opponent modelling is the dominant remaining lever against these fixed benchmarks. Learning it
+legitimately would need either revealed hands (not exposed by the simulator) or EM over sampled worlds; out of scope.
+
+### E10 bigger net via warm start (21:05)
+Distil ppo_h it120 → 4x1024 / joint 512 / head 256 student (`big_from_h`), then PPO fine-tune with the ppo_h recipe.
+
+### Net-only comparison, 2000 duplicate deals (8000 games/opponent, CI ≈ ±1.1), seed 4242
+| net | smart | greedy | random |
+|---|---:|---:|---:|
+| ppo_i it40 | **0.534** | **0.745** | **0.893** |
+| ppo_h it120 | 0.530 | 0.729 | 0.890 |
+| ppo_h it80 | 0.528 | 0.718 | 0.884 |
+| ppo_g it60 | 0.513 | 0.705 | 0.868 |
+Head-to-head (8000 games): ppo_i vs 3x ppo_h 0.245 [0.235, 0.254]; ppo_h vs 3x ppo_i 0.256 → ppo_i trades ≈1 pt of
+self-play strength for heuristic exploitation.
