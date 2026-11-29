@@ -48,6 +48,7 @@ def parse_args():
     p.add_argument("--snapshot-every", type=int, default=10)
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-deals", type=int, default=500)
+    p.add_argument("--eval-opps", default="smart,greedy,random", help="comma list of opponent specs for periodic eval")
     p.add_argument("--threads", type=int, default=14)
     p.add_argument("--device", default="mps")
     p.add_argument("--seed", type=int, default=1)
@@ -78,15 +79,16 @@ def build_pool(spec: str, snapshots: list[Path], rng: random.Random) -> str:
     return ",".join(items)
 
 
-def run_eval(weights: Path, deals: int, threads: int, seed: int) -> dict:
+def run_eval(weights: Path, deals: int, threads: int, seed: int, opps: str = "smart,greedy,random") -> dict:
     out = subprocess.run(
-        [str(BOT_BIN / "eval"), "--bot", f"net:{weights}", "--opp", "smart,greedy,random",
+        [str(BOT_BIN / "eval"), "--bot", f"net:{weights}", "--opp", opps,
          "--deals", str(deals), "--seed", str(seed), "--threads", str(threads)],
         check=True, capture_output=True, text=True).stdout
     res = {}
     for line in out.strip().splitlines():
         d = json.loads(line)
-        res[d["opponent"]] = {"wr": d["win_rate"], "reward": d["avg_reward"]}
+        name = d["opponent"] if not d["opponent"].startswith("net:") else "net:" + Path(d["opponent"][4:]).stem
+        res[name] = {"wr": d["win_rate"], "reward": d["avg_reward"]}
     return res
 
 
@@ -269,7 +271,7 @@ def main():
             snapshots.append(snap)
             torch.save({"model": net.state_dict(), "config": net.config}, run_dir / "snapshots" / f"it{it + 1:05d}.pt")
         if (it + 1) % a.eval_every == 0:
-            row["eval"] = run_eval(weights, a.eval_deals, a.threads, seed=999)
+            row["eval"] = run_eval(weights, a.eval_deals, a.threads, seed=999, opps=a.eval_opps)
         torch.save({"model": net.state_dict(), "opt": opt.state_dict(), "iter": it, "config": net.config,
                     "snapshots": [str(s) for s in snapshots]}, ckpt_path)
         log.write(json.dumps(row) + "\n")
