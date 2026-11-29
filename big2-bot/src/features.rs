@@ -261,6 +261,8 @@ pub struct Spec {
     pub action_scale: Vec<f32>,
     /// state_scale followed by the acting player's style-feature scales (opponent-model input).
     pub ext_scale: Vec<f32>,
+    /// state_scale followed by the three opponents' style-feature scales (style-aware policy input).
+    pub opp_scale: Vec<f32>,
 }
 
 static SPEC: OnceLock<Spec> = OnceLock::new();
@@ -275,7 +277,11 @@ pub fn spec() -> &'static Spec {
         write_action(&info, 1, &mut a);
         let mut e = SpecWriter { scales: s.scales.clone() };
         crate::style::write(&info.style[0], &mut e);
-        Spec { state_scale: s.scales, action_scale: a.scales, ext_scale: e.scales }
+        let mut o = SpecWriter { scales: s.scales.clone() };
+        for rel in 1..4 {
+            crate::style::write(&info.style[rel], &mut o);
+        }
+        Spec { state_scale: s.scales, action_scale: a.scales, ext_scale: e.scales, opp_scale: o.scales }
     })
 }
 
@@ -303,6 +309,20 @@ pub fn encode_state_ext(info: &Info, out: &mut [u8]) {
     write_state(info, &mut w);
     crate::style::write(&info.style[info.me as usize], &mut w);
     debug_assert_eq!(w.pos, ext_state_dim());
+}
+
+pub fn opp_state_dim() -> usize {
+    spec().opp_scale.len()
+}
+
+/// State features plus the three opponents' style features, relative order (style-aware policy input).
+pub fn encode_state_opp(info: &Info, out: &mut [u8]) {
+    let mut w = ValueWriter { out, pos: 0 };
+    write_state(info, &mut w);
+    for rel in 1..4 {
+        crate::style::write(&info.style[(info.me as usize + rel) % 4], &mut w);
+    }
+    debug_assert_eq!(w.pos, opp_state_dim());
 }
 
 pub fn encode_action(info: &Info, mv: u32, out: &mut [u8]) {

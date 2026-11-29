@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::features::{action_dim, encode_action, encode_state, state_dim};
+use crate::features::{action_dim, encode_action};
 use crate::heuristics::{greedy_move, random_move, smart_move};
 use crate::info::{Action, Info};
 use crate::nn::{Model, Scratch};
@@ -56,7 +56,7 @@ pub struct NetEval {
 
 impl NetEval {
     pub fn new(model: Arc<Model>) -> Self {
-        let sd = if model.ext { crate::features::ext_state_dim() } else { state_dim() };
+        let sd = model.input_dim();
         NetEval {
             model,
             scratch: Scratch::default(),
@@ -70,11 +70,7 @@ impl NetEval {
     /// Encode and evaluate; returns the value. Logits land in `self.logits`.
     pub fn run(&mut self, info: &Info, legal: &[u32]) -> f32 {
         let a = action_dim();
-        if self.model.ext {
-            crate::features::encode_state_ext(info, &mut self.state);
-        } else {
-            encode_state(info, &mut self.state);
-        }
+        self.model.encode(info, &mut self.state);
         self.cands.resize(legal.len() * a, 0);
         for (i, &m) in legal.iter().enumerate() {
             encode_action(info, m, &mut self.cands[i * a..(i + 1) * a]);
@@ -84,11 +80,7 @@ impl NetEval {
 
     /// Value only (still needs the state tower).
     pub fn value(&mut self, info: &Info) -> f32 {
-        if self.model.ext {
-            crate::features::encode_state_ext(info, &mut self.state);
-        } else {
-            encode_state(info, &mut self.state);
-        }
+        self.model.encode(info, &mut self.state);
         self.model.state_forward(&self.state, &mut self.scratch)
     }
 

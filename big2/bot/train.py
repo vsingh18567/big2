@@ -17,7 +17,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from big2.bot.model import BOT_BIN, ROOT, export_weights, load_npy_dir, make_net, segment_log_softmax
+from big2.bot.model import BOT_BIN, ROOT, export_weights, load_npy_dir, make_net, segment_log_softmax  # noqa: F401
 
 RUNS = ROOT / "experiments" / "runs"
 
@@ -54,6 +54,7 @@ def parse_args():
     p.add_argument("--init", default=None, help="torch checkpoint to initialise from")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--priv-critic", action="store_true", help="separate critic that also sees hidden hands")
+    p.add_argument("--opp-style", action="store_true", help="policy input includes the opponents' style features")
     p.add_argument("--critic-lr", type=float, default=3e-4)
     return p.parse_args()
 
@@ -162,7 +163,7 @@ def main():
     torch.manual_seed(a.seed)
     rng = random.Random(a.seed)
     head = tuple(int(x) for x in a.head.split(",") if x)
-    net = make_net(hidden=a.hidden, depth=a.depth, joint=a.joint, head=head).to(a.device)
+    net = make_net(opp=a.opp_style, hidden=a.hidden, depth=a.depth, joint=a.joint, head=head).to(a.device)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     start_iter = 0
     snapshots: list[Path] = []
@@ -173,9 +174,13 @@ def main():
         opt.load_state_dict(ck["opt"])
         start_iter = ck["iter"] + 1
         snapshots = [Path(s) for s in ck["snapshots"]]
+    if a.opp_style and not snapshots and a.init:
+        pass
     elif a.init:
-        ck = torch.load(a.init, map_location=a.device)
-        net.load_state_dict(ck["model"])
+        from big2.bot.model import load_state_padded
+        ck = torch.load(a.init, map_location="cpu")
+        load_state_padded(net, ck["model"])
+        net.to(a.device)
     (run_dir / "config.json").write_text(json.dumps(vars(a), indent=2))
     weights = run_dir / "current.bin"
     export_weights(net, weights)

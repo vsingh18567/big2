@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::features::{action_dim, encode_action, encode_state, spec, state_dim};
+use crate::features::{action_dim, encode_action, spec};
 use crate::game::Game;
 use crate::nn::{Dense, Model};
 use crate::rng::Rng;
@@ -105,8 +105,8 @@ pub fn forward_batch(
     logits: &mut Vec<f32>,
 ) {
     let sp = spec();
-    let scale = if m.ext { &sp.ext_scale } else { &sp.state_scale };
-    u8_batch(&m.tower[0], states, scale, rows, &mut bufs.tmp, &mut bufs.h, true, true);
+    let _ = &sp;
+    u8_batch(&m.tower[0], states, m.scale(), rows, &mut bufs.tmp, &mut bufs.h, true, true);
     for d in &m.tower[1..] {
         dense_batch(d, &bufs.h, rows, &mut bufs.h2, true);
         std::mem::swap(&mut bufs.h, &mut bufs.h2);
@@ -183,7 +183,7 @@ impl BatchRoller {
     #[allow(clippy::too_many_arguments)]
     pub fn rollout_mixed(&mut self, games: &mut [Game], me: &[u8], seat_model: &[[u8; 4]], depth: i32, temp: f32, lw: f32, rngs: &mut [Rng]) -> Vec<f32> {
         let n = games.len();
-        let (sd, ad) = (state_dim(), action_dim());
+        let ad = action_dim();
         let mut out = vec![f32::NAN; n];
         let mut my_dec = vec![0i32; n];
         let mut active: Vec<usize> = (0..n).collect();
@@ -247,17 +247,13 @@ impl BatchRoller {
                 }
                 let rows = group.len();
                 let model = if mi == 0 { self.model.clone() } else { self.extra[mi - 1].clone() };
-                let sdm = if model.ext { crate::features::ext_state_dim() } else { sd };
+                let sdm = model.input_dim();
                 self.states.resize(rows * sdm, 0);
                 self.cands.clear();
                 self.owner.clear();
                 for (r, &(i, t)) in group.iter().enumerate() {
                     let info = games[i].info();
-                    if model.ext {
-                        crate::features::encode_state_ext(&info, &mut self.states[r * sdm..(r + 1) * sdm]);
-                    } else {
-                        encode_state(&info, &mut self.states[r * sdm..(r + 1) * sdm]);
-                    }
+                    model.encode(&info, &mut self.states[r * sdm..(r + 1) * sdm]);
                     if t {
                         continue;
                     }
@@ -340,7 +336,7 @@ pub fn history_loglik_per_player(
     worlds: &[[u64; 4]],
     bufs: &mut BatchBufs,
 ) -> (Vec<[f32; 4]>, [f32; 4]) {
-    let sd = if model.ext { crate::features::ext_state_dim() } else { state_dim() };
+    let sd = model.input_dim();
     let ad = action_dim();
     let me = info.me as usize;
     let n = worlds.len();
@@ -380,11 +376,7 @@ pub fn history_loglik_per_player(
                 let r = chosen_flat.len();
                 let off = states.len();
                 states.resize(off + sd, 0);
-                if model.ext {
-                    crate::features::encode_state_ext(&info_p, &mut states[off..]);
-                } else {
-                    encode_state(&info_p, &mut states[off..]);
-                }
+                model.encode(&info_p, &mut states[off..]);
                 let cs = owner.len();
                 for &m in &legal {
                     let o = cands.len();

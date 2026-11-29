@@ -25,9 +25,9 @@ def feature_spec() -> dict:
 
 class Net(nn.Module):
     def __init__(self, state_dim: int, action_dim: int, hidden: int = 512, depth: int = 3, joint: int = 256,
-                 head: tuple[int, ...] = (128,), ext: bool = False):
+                 head: tuple[int, ...] = (128,), ext: bool = False, opp: bool = False):
         super().__init__()
-        self.config = dict(hidden=hidden, depth=depth, joint=joint, head=list(head), ext=ext)
+        self.config = dict(hidden=hidden, depth=depth, joint=joint, head=list(head), ext=ext, opp=opp)
         self.tower = nn.ModuleList([nn.Linear(state_dim if i == 0 else hidden, hidden) for i in range(depth)])
         self.value = nn.Linear(hidden, 1)
         self.ph = nn.Linear(hidden, joint)
@@ -35,8 +35,9 @@ class Net(nn.Module):
         dims = [joint, *head, 1]
         self.head = nn.ModuleList([nn.Linear(dims[i], dims[i + 1]) for i in range(len(dims) - 1)])
         spec = feature_spec()
-        assert spec["ext_state_dim" if ext else "state_dim"] == state_dim and spec["action_dim"] == action_dim
-        scale = spec["ext_scale" if ext else "state_scale"]
+        key = "ext" if ext else ("opp" if opp else None)
+        assert spec[f"{key}_state_dim" if key else "state_dim"] == state_dim and spec["action_dim"] == action_dim
+        scale = spec[f"{key}_scale" if key else "state_scale"]
         self.register_buffer("state_scale", torch.tensor(scale, dtype=torch.float32))
         self.register_buffer("action_scale", torch.tensor(spec["action_scale"], dtype=torch.float32))
 
@@ -56,9 +57,23 @@ class Net(nn.Module):
         return v, self.head[-1](z).squeeze(-1)
 
 
-def make_net(ext: bool = False, **kw) -> Net:
+def make_net(ext: bool = False, opp: bool = False, **kw) -> Net:
     spec = feature_spec()
-    return Net(spec["ext_state_dim" if ext else "state_dim"], spec["action_dim"], ext=ext, **kw)
+    sd = spec["ext_state_dim"] if ext else (spec["opp_state_dim"] if opp else spec["state_dim"])
+    return Net(sd, spec["action_dim"], ext=ext, opp=opp, **kw)
+
+
+def load_state_padded(net: Net, state: dict) -> None:
+    """Load weights; if the first layer has fewer inputs (older feature layout), pad new inputs with zeros."""
+    w = state.get("tower.0.weight")
+    tgt = net.tower[0].weight
+    if w is not None and w.shape[1] < tgt.shape[1]:
+        pad = torch.zeros(w.shape[0], tgt.shape[1] - w.shape[1], dtype=w.dtype)
+        state = dict(state)
+        state["tower.0.weight"] = torch.cat([w, pad], dim=1)
+    state = {k: v for k, v in state.items() if not k.endswith("_scale")}
+    missing, unexpected = net.load_state_dict(state, strict=False)
+    assert not unexpected and all(k.endswith("_scale") for k in missing), (missing, unexpected)
 
 
 def export_weights(net: Net, path: str | Path) -> None:

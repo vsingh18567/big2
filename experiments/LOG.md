@@ -319,3 +319,8 @@ rank, early high-card rate). In rollouts the model plays the opponent seats with
   nets, where big rollout nets hurt before) → added `selfnet` so self-like opponents keep roll256 while my seat
   uses the stronger net (candB). opp_v3 = BC on pop1–4 (4.9M decisions, 8 epochs): smart/greedy accuracy
   0.850 / 0.855 (v2: 0.832 / 0.828) (candA).
+
+### E13 ppo_s — style-aware policy (22:50)
+Policy input = state features + the three opponents' public style vectors (510 dims). Warm start from ppo_i (it280) with
+zero-initialised weights for the 33 new inputs (verified: identical play, 651/1200 wins both). PPO fine-tune with the
+ppo_i pool, so the fast network can learn style-dependent play (it cannot use the search's opponent model).

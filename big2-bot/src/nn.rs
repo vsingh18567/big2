@@ -121,6 +121,36 @@ pub struct Model {
     pub joint: usize,
     /// Input includes the acting player's style features (opponent model).
     pub ext: bool,
+    /// Input includes the three opponents' style features (style-aware policy).
+    pub opp: bool,
+}
+
+impl Model {
+    pub fn input_dim(&self) -> usize {
+        self.tower[0].inp
+    }
+
+    pub fn scale(&self) -> &'static [f32] {
+        let sp = spec();
+        if self.ext {
+            &sp.ext_scale
+        } else if self.opp {
+            &sp.opp_scale
+        } else {
+            &sp.state_scale
+        }
+    }
+
+    /// Encode the state features this model expects.
+    pub fn encode(&self, info: &crate::info::Info, out: &mut [u8]) {
+        if self.ext {
+            crate::features::encode_state_ext(info, out);
+        } else if self.opp {
+            crate::features::encode_state_opp(info, out);
+        } else {
+            crate::features::encode_state(info, out);
+        }
+    }
 }
 
 /// Per-thread scratch buffers.
@@ -178,12 +208,13 @@ impl Model {
         let ph = Dense::from_torch(need("ph.weight"), get("ph.bias"));
         let pa = Dense::from_torch(need("pa.weight"), None);
         let ext = tower[0].inp == crate::features::ext_state_dim();
-        assert!(ext || tower[0].inp == state_dim(), "state dim mismatch: retrain or re-export");
+        let opp = tower[0].inp == crate::features::opp_state_dim();
+        assert!(ext || opp || tower[0].inp == state_dim(), "state dim mismatch: retrain or re-export");
         assert_eq!(pa.inp, action_dim(), "action dim mismatch");
         assert_eq!(head.last().unwrap().out, 1);
         let hidden = tower.last().unwrap().out;
         let joint = ph.out;
-        Model { tower, value, ph, pa, head, hidden, joint, ext }
+        Model { tower, value, ph, pa, head, hidden, joint, ext, opp }
     }
 
     /// Run the state tower; returns the value and leaves `ph(h)` in scratch.
@@ -193,8 +224,8 @@ impl Model {
         s.a.resize(maxw, 0.0);
         s.b.resize(maxw, 0.0);
         let first = &self.tower[0];
-        let scale = if self.ext { &sp.ext_scale } else { &sp.state_scale };
-        first.forward_u8(state, scale, &mut s.a[..first.out], true);
+        let _ = &sp;
+        first.forward_u8(state, self.scale(), &mut s.a[..first.out], true);
         relu(&mut s.a[..first.out]);
         let mut width = first.out;
         for d in &self.tower[1..] {
