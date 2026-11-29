@@ -28,7 +28,8 @@ fn main() {
             let mut recs = r.records.clone();
             recs.sort_by_key(|x| (x.0, x.1));
             let body: String = recs.iter().map(|x| format!("{},{},{},{}\n", x.0, x.1, x.2, x.3)).collect();
-            std::fs::write(format!("{}.{opp}.csv", a.str("dump", "")), body).unwrap();
+            let opp_name: String = opp.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '.' { c } else { '_' }).collect();
+            std::fs::write(format!("{}.{opp_name}.csv", a.str("dump", "")), body).unwrap();
         }
         let mut j = r.json(&bot, opp);
         j.pop();

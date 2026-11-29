@@ -203,3 +203,16 @@ Results (root g60, 256 worlds, lw 0; paired vs rollnet roll256 = 0.586):
   Unmixed rollouts (all earlier results, ExIt generation) were unaffected (single group). Mix tests re-queued.
 After the fix (root g60, paired vs roll256 = 0.586): mix roll256+rolla40 0.589 (+0.003 ± 0.025); g60 for my seat +
 roll256 opponents (mixonly) 0.571 (−0.015 ± 0.027). → No gain from opponent-model mixtures. Final rollout policy: roll256.
+
+### S8 search vs other opponents (root g60, roll256, 256 worlds, lw 0; 200 deals, seed 5)
+| opponent | net-only g60 | search | Δ |
+|---|---:|---:|---:|
+| smart | 0.52 | 0.586 | ≈+7 |
+| greedy | 0.700 | 0.709 | +0.9 |
+| random | 0.867 | 0.893 | +2.6 |
+→ Search helps far less vs greedy/random: rollouts model opponents as our (competent) policy, which matches smart
+better than greedy (always lowest) or random. Testing blending the net prior into the final choice
+(score = Q + c·log prior), since the net was trained against these heuristics.
+### E9 ppo_i — heavier heuristic pool (self 0.3 / smart 0.2 / greedy 0.15 / random 0.15 / past 0.2) from ppo_h it80 (20:50)
+| 3x net g60 (our own strong policy) | 0.25 (parity) | **0.294** [0.263, 0.326] | +4.4 |
+→ Search is also clearly stronger than equal-strength network opponents (≈17% relative), not just vs heuristics.
