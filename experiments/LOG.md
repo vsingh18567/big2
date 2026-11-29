@@ -358,3 +358,49 @@ the *best response* (Nash play does not maximise win rate against weak fixed pla
 - Lower bound — realisable best-response bot (legal information + known policy): worlds most consistent with the
   observed opponent moves, every candidate solved exactly per world, play the move winning most worlds.
   Ballpark vs greedy 0.81 (100 games); full 1000-game runs queued after the final eval (`experiments/br_runs.sh`).
+- Results (seed 20261129, 250 duplicate deals = 1000 games each; `experiments/final/br.jsonl`):
+
+  | vs x3 | realisable best response | perfect-info oracle | our `best` (official harness) |
+  |---|---:|---:|---:|
+  | greedy | 0.827 | 0.952 | 0.826 |
+  | smart | 0.640 | 0.891 (8000 games) | 0.618 |
+  | random | 0.813* | 0.831* | 0.938 |
+
+  *The solver treats random as a fixed per-world draw sequence, which is badly wrong for a stochastic opponent, so
+  these two rows are not bounds (our bot beats them). Vs the deterministic heuristics our bot is within ~2 points of
+  a bot that *knows the opponents' exact code*; the remaining gap to the perfect-info oracle is hidden information.
+  Conclusion: little left to gain by exploiting the heuristics further — consistent with the user's guidance
+  (2026-11-29 01:20) to optimise general strength, not the benchmarks.
+
+## Final held-out eval (seed 20261129) (2026-11-28 23:33 → 2026-11-29 02:35)
+| bot | smart | greedy | random | vs 3x fast net |
+|---|---:|---:|---:|---:|
+| fast (net only), Rust eval, 20000 games | 0.568 | 0.782 | 0.913 | 0.250 (self) |
+| fast (net only), official harness, 2000 games | 0.578 | 0.788 | 0.927 | |
+| best (search ~1 s/move), official harness | **0.618** (1000) | **0.826** (500) | **0.938** (500) | 0.263 (400, no opp model) |
+
+## Phase 2: general strength (2026-11-29 02:36 →)
+User guidance (01:20): the goal is the best bot, not one overfit to the fixed opponents. From here, decisions are
+judged first by strength vs strong opponents (our own nets, leagues), heuristics second.
+
+### L1 network league (1000 duplicate deals per ordered pair, seed 31337; one seat vs 3 copies; 0.25 = parity) (2026-11-29 02:37)
+|      | a200 | h120 | i300 | k200 | s200 | g60 | mean |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| a200 | - | 0.229 | 0.226 | 0.226 | 0.226 | 0.240 | 0.229 |
+| h120 | 0.267 | - | 0.247 | 0.249 | 0.242 | 0.264 | 0.254 |
+| i300 | 0.282 | 0.262 | - | 0.246 | 0.244 | 0.263 | 0.260 |
+| k200 | 0.278 | 0.263 | 0.257 | - | 0.263 | 0.265 | **0.265** |
+| s200 | 0.280 | 0.263 | 0.257 | 0.251 | - | 0.267 | **0.264** |
+| g60 | 0.258 | 0.242 | 0.233 | 0.235 | 0.239 | - | 0.241 |
+General strength rose monotonically along the training lineage (a → g → h → i → k/s) even though the later runs
+used heuristic-heavy pools — the heuristic-pool training did not trade away strength vs strong nets. k200 ≈ s200
+(k200 one seat vs 3x s200 = 0.263, s200 vs 3x k200 = 0.251; ±1.35 CI).
+
+### Quick checks (2026-11-29 03:00)
+- Sampling vs argmax (shipped net vs 3x itself argmax, 1000 deals): T=0.3 0.250, T=0.6 0.248, T=1.0 0.242 → argmax fine.
+- SWA (`experiments/swa.py`, weight average of ppo_s it120–200 or it160–200): vs 3x s200 0.250 / 0.248, vs 3x k200
+  0.260, vs smart 0.568 → no gain; the single net is at a plateau for this training recipe.
+
+### E14 ppo_t — general-strength pool (2026-11-29 02:43)
+From ppo_s it200 (style-aware). Pool: self 0.3, own past 0.25, k200 0.1, i300 0.05, h120 0.05, smart 0.1, greedy
+0.075, random 0.075 (75% networks). lr 1e-4→2e-5, 400 iters. In-training eval vs 3x s200, 3x k200, smart.

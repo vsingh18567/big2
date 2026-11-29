@@ -1,0 +1,7 @@
+{"mode": "legal-info best-response search", "opponent": "greedy", "games": 1000, "wins": 827, "win_rate": 0.8270, "ci95": [0.8036, 0.8504], "seconds": 74.1}
+{"mode": "perfect-info search", "opponent": "greedy", "games": 1000, "wins": 952, "win_rate": 0.9520, "ci95": [0.9388, 0.9652], "seconds": 79.0}
+{"mode": "legal-info best-response search", "opponent": "random", "games": 1000, "wins": 813, "win_rate": 0.8130, "ci95": [0.7888, 0.8372], "seconds": 4.0}
+{"mode": "perfect-info search", "opponent": "random", "games": 1000, "wins": 831, "win_rate": 0.8310, "ci95": [0.8078, 0.8542], "seconds": 4.0}
+{"mode": "legal-info best-response search", "opponent": "smart", "games": 1000, "wins": 640, "win_rate": 0.6400, "ci95": [0.6102, 0.6698], "seconds": 72.9}
+{"mode": "perfect-info search", "opponent": "smart", "note": "skipped; 8000-game run in LOG B1 gives 0.891"}
+done

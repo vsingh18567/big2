@@ -1,0 +1,1 @@
+{"bot": "search:net=models/policy.bin+rollnet=models/rollout.bin+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02", "opponent": "net:models/policy.bin", "games": 400, "wins": 105, "win_rate": 0.2625, "ci95": [0.2218, 0.3077], "avg_reward": -0.0769, "seat_games": [100, 100, 100, 100], "seat_wins": [27, 29, 22, 27], "ms_per_bot_decision": 383.948, "seconds": 1108.7}
