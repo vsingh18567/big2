@@ -466,3 +466,36 @@ The widened net is the strongest: one seat vs 3x s200 0.259, and s200 vs 3x w300
 ≈ +1 point). Its in-training evals only turned up in the last ~60 iterations as lr annealed. Vs heuristics
 (2000 deals seed 4242): w300 0.569 / 0.795 / 0.909 vs s200 0.567 / 0.794 / 0.913 — unchanged. 0.7 ms/decision.
 → **Adopted w300 as `models/policy.bin`** (old net kept as `models/policy_small.bin`; `best-v1` uses it).
+- gs8 check (2026-11-29 05:45): `best` fixed-world config with the w300 root vs smart 0.652 vs s200 root 0.655
+  (−0.003 ± 0.011, paired) → the root net swap is neutral for search vs heuristics.
+- Ops note: the queued v2 final eval (chained behind gs8 with `nohup zsh -c "while pgrep …"`) never started — the
+  waiting background shell died around 05:45 and the machine sat idle until 10:08. Re-run directly at 10:09 with
+  reduced game counts to fit the deadline.
+
+## Final held-out eval v2 (seed 20261129) (2026-11-29 10:09 → 12:01) — `experiments/final_v2/`
+`best` = w300 root + roll256 rollouts + opponent model / selection / table prior + belief=8 bbeta=−0.25, 950 ms × 14 threads.
+| bot | smart | greedy | random | vs 3x `fast` |
+|---|---:|---:|---:|---:|
+| fast (w300), Rust, 20000 games | 0.567 | 0.786 | 0.914 | vs 3x old s200: **0.257** [0.251, 0.263] |
+| fast (w300), official harness, 2000 games | 0.574 | 0.789 | 0.913 | |
+| best, official harness | **0.637** [0.597, 0.674] (600) | 0.810 [0.762, 0.850] (300) | 0.897 [0.857, 0.926] (300) | **0.288** [0.245, 0.334] (400, vs 3x w300) |
+| best-v1 (from the first final eval) | 0.618 (1000) | 0.826 (500) | 0.938 (500) | 0.263 (400, vs 3x s200) |
+Vs random the v2 number is 4 points below v1 on 300 games (≈2 SE). The paired fixed-budget test (gs6, 1200 games)
+put the belief change at −0.5 ± 1.8 vs random, so this is most likely sampling noise, but a small loss vs
+random cannot be ruled out with the time left. Greedy is likewise within noise (paired: +2.0 ± 1.6).
+Vs strong opponents — the target the user set — v2 is better on every measurement: the net +1 point (L2),
+search +1.3 (belief, pooled paired tests), and best vs 3x its own net 0.288 vs 0.263.
+
+## Summary (2026-11-29 12:10)
+- Benchmarks: smart 0.637 / greedy 0.81 / random 0.90 for `best` (targets 0.30 / 0.60 / 0.80; previous repo best
+  0.451 / 0.651 / 0.858); `fast` 0.574 / 0.789 / 0.913 at <1 ms per move.
+- Vs the fixed heuristics we are within ~2 points of a bot that knows their exact code (B1), so the benchmarks are
+  close to saturated; the remaining headroom is general strength.
+- What worked: fast Rust engine + PPO with mixed pools; rollout search with a smooth distilled rollout net;
+  learned opponent model with Bayesian selection; tempered belief weighting (after fixing weight collapse);
+  function-preserving widening to 4x1024 followed by PPO.
+- What did not: expert iteration (search targets too noisy), privileged critic, bigger nets from scratch or via
+  distillation, SWA, strong-net-only pools at 3x512, value truncation, prior blending, more worlds beyond ~256.
+- Ideas not tried for lack of time: a particle-filter belief maintained across the game (instead of resampling from
+  uniform deals each move, which forces heavy tempering); search in self-play to train the policy at scale;
+  longer PPO on the widened net (it was still improving when the lr schedule ended).

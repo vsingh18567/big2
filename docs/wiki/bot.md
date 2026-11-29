@@ -33,7 +33,8 @@ Final results and the full experiment history are in [`experiments/LOG.md`](../.
   (the weakest single/pair/triple/five-card move each opponent has passed on).
 - Candidate features (109): move mask, type, rank, suit, strength, cards left after the move, hand structure
   after the move, cards split from pairs/triples, how many unknown combinations could beat it, etc.
-- Architecture: state MLP tower (3x512) → value head; each legal candidate is scored by
+- Architecture: state MLP tower (4x1024; widened from a trained 3x512 net by function-preserving Net2Net
+  widening, `experiments/widen.py`) → value head; each legal candidate is scored by
   `head(relu(W_h h + W_a a))` and the policy is a softmax over the legal candidates. The network therefore
   never needs a fixed action head and can only ever choose legal moves.
 
@@ -53,6 +54,12 @@ candidates. Pick the candidate with the best mean outcome. Rollouts for many wor
 network call is a batched matrix multiply. Under a time budget, worker threads keep sampling worlds until the
 deadline; optional successive elimination drops clearly worse candidates part-way. Only public information and
 the bot's own hand are used.
+
+**Belief weighting** (`belief=8+bbeta=-0.25`, on in `best`): draw 8x as many uniform worlds, weight each by the
+likelihood of the whole public history under the opponent model, and resample. Full-history likelihoods are so
+sharp that fixed weights collapse onto ~2 worlds (`B2_BELIEF_DIAG=1` prints the effective sample size), so the
+exponent is chosen adaptively per decision (`temper_weights` in `search.rs`): the largest beta ≤ 1 whose effective
+sample size is ≥ 25% of the pool. Measured gain: +2.6 vs smart, +2.0 vs greedy, about +1.3 vs 3x our own net.
 
 ## Learned opponent model
 

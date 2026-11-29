@@ -29,19 +29,40 @@ Aim to reach all three targets on held-out, seat-balanced evaluations. These are
 Two configurations of one system (details: [docs/wiki/bot.md](docs/wiki/bot.md); full experiment history:
 [experiments/LOG.md](experiments/LOG.md)):
 
-- **`fast`** — a policy/value network (`models/policy.bin`) trained by self-play PPO against a pool of itself, past
-  snapshots and the fixed heuristics. ~0.1 ms per move.
+- **`fast`** — a policy/value network (`models/policy.bin`, 4x1024 MLP tower) trained by self-play PPO against a
+  pool of itself, past snapshots, other strong networks and the fixed heuristics. ~0.7 ms per move.
 - **`best`** — determinized rollout search guided by that network (~1 s per move on all cores): sample deals of the
   unseen cards consistent with public information, play each candidate out with a fast rollout policy
   (`models/rollout.bin`), and choose the move with the highest win rate. Opponents in rollouts are played either by
   our own policy or by a learned, style-conditioned opponent model (`models/opponent.bin`), chosen per opponent by
   Bayesian model selection on their observed public actions (with a prior carried across games at the same table).
+  Sampled deals are weighted by how well they explain the opponents' observed play (tempered so the weights never
+  collapse onto a handful of deals).
 
 Both use only public information plus the bot's own hand and always choose from the legal candidate list.
 
 ### Held-out results
 
-FINAL_RESULTS_TABLE
+Held-out seed 20261129 (never used in development). One bot seat vs three copies of the opponent, seats balanced.
+Official harness = `big2.bot.harness` → `big2.benchmarks.evaluate`; 95% intervals in brackets.
+
+| bot | vs smart | vs greedy | vs random | vs 3x our own `fast` net (0.25 = parity) |
+|---|---:|---:|---:|---:|
+| README targets | 0.30 | 0.60 | 0.80 | |
+| previous best in this repo | 0.451 | 0.651 | 0.858 | |
+| `fast`, official harness (2000 games each) | **0.574** [0.552, 0.596] | **0.789** [0.770, 0.806] | **0.913** [0.900, 0.925] | 0.250 (by definition) |
+| `fast`, Rust duplicate eval (20000 games each) | 0.567 [0.561, 0.574] | 0.786 [0.780, 0.792] | 0.914 [0.910, 0.917] | |
+| `best`, official harness | **0.637** [0.597, 0.674] (600) | **0.810** [0.762, 0.850] (300) | **0.897** [0.857, 0.926] (300) | **0.288** [0.245, 0.334] (400, Rust) |
+| `best-v1` (before the belief fix and the wider net), official harness | 0.618 [0.588, 0.648] (1000) | 0.826 [0.790, 0.857] (500) | 0.938 [0.913, 0.956] (500) | 0.263 vs its own net (400) |
+
+How close is this to optimal against the fixed opponents? A bot that is told the opponents' exact code (legal
+information otherwise) scores 0.827 vs greedy and 0.640 vs smart; with the hands visible too, 0.952 / 0.891.
+`best` is within a few points of the first bound, so further gains have to come from genuine strength rather than
+exploiting the heuristics. Against strong opponents, `fast` wins 0.257 [0.251, 0.263] one seat vs 3x the previous
+net (20000 games), and `best` adds about +3–4 points over the network it searches with.
+
+`best` vs random/greedy above is on 300 games and within noise of `best-v1`; the paired fixed-budget comparisons in
+the log (1200 games each) put the belief change at +2.0 ± 1.6 vs greedy and −0.5 ± 1.8 vs random.
 
 ```sh
 cargo build --release --manifest-path big2-bot/Cargo.toml
