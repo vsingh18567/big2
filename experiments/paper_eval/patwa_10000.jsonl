@@ -1,0 +1,6 @@
+{"spec": "fast", "opponent": "random", "games": 10000, "win_rate": 0.9139, "win_rate_se": 0.0028, "avg_score": 13.817, "score_se": 0.077, "seconds": 30.2}
+{"spec": "fast", "opponent": "greedy", "games": 10000, "win_rate": 0.7863, "win_rate_se": 0.0041, "avg_score": 9.417, "score_se": 0.086, "seconds": 31.0}
+{"spec": "fast", "opponent": "smart", "games": 10000, "win_rate": 0.5196, "win_rate_se": 0.005, "avg_score": 4.171, "score_se": 0.1, "seconds": 29.1}
+{"spec": "smart_v2", "opponent": "random", "games": 10000, "win_rate": 0.8197, "win_rate_se": 0.0038, "avg_score": 9.03, "score_se": 0.074, "seconds": 19.0}
+{"spec": "smart_v2", "opponent": "greedy", "games": 10000, "win_rate": 0.5908, "win_rate_se": 0.0049, "avg_score": 4.233, "score_se": 0.086, "seconds": 17.9}
+{"spec": "smart_v2", "opponent": "smart", "games": 10000, "win_rate": 0.3759, "win_rate_se": 0.0048, "avg_score": 0.797, "score_se": 0.088, "seconds": 18.4}

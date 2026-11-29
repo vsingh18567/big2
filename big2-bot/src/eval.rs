@@ -15,6 +15,10 @@ pub struct EvalResult {
     pub games: u64,
     pub wins: u64,
     pub reward_sum: f64,
+    /// Card-count score (Charlesworth 2018 / Patwa 2026): winner gets the cards left in the
+    /// other three hands, a loser minus its own count. Sum and sum of squares.
+    pub score_sum: f64,
+    pub score_sq: f64,
     pub seat_games: [u64; 4],
     pub seat_wins: [u64; 4],
     pub bot_decisions: u64,
@@ -41,6 +45,8 @@ impl EvalResult {
         self.games += o.games;
         self.wins += o.wins;
         self.reward_sum += o.reward_sum;
+        self.score_sum += o.score_sum;
+        self.score_sq += o.score_sq;
         for s in 0..4 {
             self.seat_games[s] += o.seat_games[s];
             self.seat_wins[s] += o.seat_wins[s];
@@ -52,13 +58,19 @@ impl EvalResult {
     pub fn json(&self, bot: &str, opp: &str) -> String {
         let (lo, hi) = self.ci95();
         format!(
-            "{{\"bot\": \"{bot}\", \"opponent\": \"{opp}\", \"games\": {}, \"wins\": {}, \"win_rate\": {:.4}, \"ci95\": [{:.4}, {:.4}], \"avg_reward\": {:.4}, \"seat_games\": {:?}, \"seat_wins\": {:?}, \"ms_per_bot_decision\": {:.3}}}",
+            "{{\"bot\": \"{bot}\", \"opponent\": \"{opp}\", \"games\": {}, \"wins\": {}, \"win_rate\": {:.4}, \"ci95\": [{:.4}, {:.4}], \"avg_reward\": {:.4}, \"avg_card_score\": {:.3}, \"card_score_se\": {:.3}, \"seat_games\": {:?}, \"seat_wins\": {:?}, \"ms_per_bot_decision\": {:.3}}}",
             self.games,
             self.wins,
             self.win_rate(),
             lo,
             hi,
             self.reward_sum / self.games.max(1) as f64,
+            self.score_sum / self.games.max(1) as f64,
+            {
+                let n = self.games.max(2) as f64;
+                let m = self.score_sum / n;
+                ((self.score_sq / n - m * m).max(0.0) / (n - 1.0)).sqrt()
+            },
             self.seat_games,
             self.seat_wins,
             1000.0 * self.bot_time_s / self.bot_decisions.max(1) as f64
@@ -102,6 +114,13 @@ pub fn play_one(game: Game, bot_seat: usize, bot: &mut dyn Agent, opps: &mut [Bo
     res.records.push((u32::MAX, bot_seat as u8, (g.winner as usize == bot_seat) as u8, r[bot_seat]));
     res.games += 1;
     res.reward_sum += r[bot_seat] as f64;
+    let score = if g.winner as usize == bot_seat {
+        (0..4).filter(|&q| q != bot_seat).map(|q| g.count(q) as f64).sum::<f64>()
+    } else {
+        -(g.count(bot_seat) as f64)
+    };
+    res.score_sum += score;
+    res.score_sq += score * score;
     res.seat_games[bot_seat] += 1;
     if g.winner as usize == bot_seat {
         res.wins += 1;
