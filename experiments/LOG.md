@@ -451,3 +451,18 @@ tempering (`bbeta<0` = choose the largest beta ≤ 1 with ESS ≥ |bbeta|·pool;
   deals); random −0.005 ± 0.018 (0.9325 vs 0.9375). Time mode (ms=950, 14 threads): 436 ms/decision vs 439 without
   (belief likelihoods are parallel and inside the budget).
   → **Adopted**: `best` preset now adds `belief=8+bbeta=-0.25`; the previous config is kept as `best-v1`.
+- gs7 vs smart (paired vs belief=8 bbeta=−0.25 = 0.655): bbeta=−0.5 0.648 (−0.007 ± 0.017); belief=16 0.643
+  (−0.012 ± 0.016) → keep belief=8, ESS target 0.25.
+
+### L2 league with the new nets (2000 duplicate deals = 8000 games per ordered pair, seed 4243, CI ≈ ±0.95) (2026-11-29 05:35)
+|      | w300 | w280 | t200 | s200 | k200 | mean |
+|---|---:|---:|---:|---:|---:|---:|
+| w300 (ppo_w it300, 4x1024) | - | 0.252 | 0.257 | 0.259 | 0.266 | **0.258** |
+| w280 | 0.249 | - | 0.255 | 0.258 | 0.263 | 0.256 |
+| t200 (ppo_t it200) | 0.248 | 0.247 | - | 0.253 | 0.258 | 0.252 |
+| s200 (shipped until now) | 0.244 | 0.240 | 0.253 | - | 0.257 | 0.248 |
+| k200 | 0.233 | 0.238 | 0.246 | 0.242 | - | 0.240 |
+The widened net is the strongest: one seat vs 3x s200 0.259, and s200 vs 3x w300 only 0.244 (both directions agree,
+≈ +1 point). Its in-training evals only turned up in the last ~60 iterations as lr annealed. Vs heuristics
+(2000 deals seed 4242): w300 0.569 / 0.795 / 0.909 vs s200 0.567 / 0.794 / 0.913 — unchanged. 0.7 ms/decision.
+→ **Adopted w300 as `models/policy.bin`** (old net kept as `models/policy_small.bin`; `best-v1` uses it).
