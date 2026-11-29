@@ -117,3 +117,21 @@ pool self 0.6 / smart 0.1 / greedy 0.05 / random 0.05 / past 0.2, entropy 0.02.
 | 256 worlds, roll256 | 0.556 | 297 |
 → Distilled rollout net ≈ same strength per world at ~3x the speed. (a140 vs a40 as root: 0.551 vs 0.549 — a slightly
 stronger net adds little; worlds matter more.)
+
+### E5/E6 results (19:17)
+- ppo_e (diverse pool, from ppo_a it180): it39 smart **0.516** / greedy **0.661** / random 0.850 (ppo_a it229: 0.483 / 0.632 / 0.826).
+  Not just exploitation: ppo_e it40 vs 3x ppo_a it220 = 0.258 [0.247, 0.269]; ppo_a vs 3x ppo_e = 0.246.
+- ppo_f (lr 1e-4→2e-5, 16k games/iter, mb 16384, from ppo_a it200): it9 smart 0.500 / greedy 0.644 — LR was too high.
+- ppo_a stopped at it~230 (plateau).
+
+### E7 ppo_g — diverse pool + annealed lr, from ppo_e it40 (19:18)
+
+### X1 expert iteration round 1 (19:20)
+Data: g0 (43k decisions) + 2 chunks of 128-world search on ppo_a it160 (54k) = 97k decisions; search player vs pool 0.59–0.65.
+Init ppo_a it160 (smart 0.486 / greedy 0.620 / random —).
+| tau | val agree | smart | greedy | random |
+|---|---:|---:|---:|---:|
+| 0.02 (eps 0.1) | 0.567 → 0.581 | 0.492 | 0.646 | 0.867 |
+| 0.1 (eps 0.1) | 0.641 → 0.629 | 0.486 | 0.635 | 0.859 |
+→ Marginal (+0.5 smart, +2.5 greedy; borderline vs CI ±2.2). Much less than the diverse-pool PPO fine-tune at a fraction
+of the cost. Parked; candidate for a large overnight run on the final net.

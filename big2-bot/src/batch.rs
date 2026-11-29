@@ -66,19 +66,20 @@ fn dense_batch(d: &Dense, x: &[f32], rows: usize, y: &mut Vec<f32>, relu: bool) 
     }
 }
 
-/// Sparse first layer: rows of u8 features times scale.
-fn sparse_batch(d: &Dense, x: &[u8], scale: &[f32], rows: usize, y: &mut Vec<f32>, bias: bool, relu: bool) {
-    y.resize(rows * d.out, 0.0);
+/// Dense layer on u8 feature rows: x = u8 * scale materialised as f32, then sgemm.
+fn u8_batch(d: &Dense, x: &[u8], scale: &[f32], rows: usize, tmp: &mut Vec<f32>, y: &mut Vec<f32>, bias: bool, relu: bool) {
+    tmp.resize(rows * d.inp, 0.0);
     for r in 0..rows {
-        let yr = &mut y[r * d.out..(r + 1) * d.out];
-        d.forward_u8(&x[r * d.inp..(r + 1) * d.inp], scale, yr, bias);
-        if relu {
-            for v in yr.iter_mut() {
-                if *v < 0.0 {
-                    *v = 0.0;
-                }
-            }
+        let xr = &x[r * d.inp..(r + 1) * d.inp];
+        let tr = &mut tmp[r * d.inp..(r + 1) * d.inp];
+        for i in 0..d.inp {
+            tr[i] = xr[i] as f32 * scale[i];
         }
+    }
+    dense_batch(d, tmp, rows, y, relu);
+    if !bias {
+        // pa has no bias in the model (its b is zeros), so nothing to undo.
+        debug_assert!(d.b.iter().all(|&b| b == 0.0));
     }
 }
 
@@ -89,6 +90,7 @@ pub struct BatchBufs {
     ph: Vec<f32>,
     z: Vec<f32>,
     z2: Vec<f32>,
+    tmp: Vec<f32>,
 }
 
 /// Values [rows] and logits [cands] for a batch; `owner[c]` is the row of candidate c.
@@ -103,7 +105,7 @@ pub fn forward_batch(
     logits: &mut Vec<f32>,
 ) {
     let sp = spec();
-    sparse_batch(&m.tower[0], states, &sp.state_scale, rows, &mut bufs.h, true, true);
+    u8_batch(&m.tower[0], states, &sp.state_scale, rows, &mut bufs.tmp, &mut bufs.h, true, true);
     for d in &m.tower[1..] {
         dense_batch(d, &bufs.h, rows, &mut bufs.h2, true);
         std::mem::swap(&mut bufs.h, &mut bufs.h2);
@@ -115,7 +117,7 @@ pub fn forward_batch(
     }
     dense_batch(&m.ph, &bufs.h, rows, &mut bufs.ph, false);
     let nc = owner.len();
-    sparse_batch(&m.pa, cands, &sp.action_scale, nc, &mut bufs.z, false, false);
+    u8_batch(&m.pa, cands, &sp.action_scale, nc, &mut bufs.tmp, &mut bufs.z, false, false);
     let j = m.joint;
     for c in 0..nc {
         let o = owner[c] as usize;
