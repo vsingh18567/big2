@@ -499,3 +499,7 @@ search +1.3 (belief, pooled paired tests), and best vs 3x its own net 0.288 vs 0
 - Ideas not tried for lack of time: a particle-filter belief maintained across the game (instead of resampling from
   uniform deals each move, which forces heavy tempering); search in self-play to train the policy at scale;
   longer PPO on the widened net (it was still improving when the lr schedule ended).
+- Follow-up (2026-11-29 12:03): paired check vs random on a fresh seed (11, 400 deals = 1600 games, fixed 256 worlds,
+  w300 root): belief 0.929 vs no belief 0.934 (−0.005 ± 0.015). Pooled with gs6: −0.005 ± 0.012 → belief weighting
+  is neutral vs random; at fixed budget `best` scores ≈ 0.93 vs random, so the 0.897 harness number (300 games) is
+  mostly sampling noise.
