@@ -201,3 +201,5 @@ Results (root g60, 256 worlds, lw 0; paired vs rollnet roll256 = 0.586):
   up again by model 1's group in the same pass with a stale legal list (silently corrupting the game). Fixed by
   assigning row→model before stepping, plus a hard assert that the legal list belongs to the player to act.
   Unmixed rollouts (all earlier results, ExIt generation) were unaffected (single group). Mix tests re-queued.
+After the fix (root g60, paired vs roll256 = 0.586): mix roll256+rolla40 0.589 (+0.003 ± 0.025); g60 for my seat +
+roll256 opponents (mixonly) 0.571 (−0.015 ± 0.027). → No gain from opponent-model mixtures. Final rollout policy: roll256.
