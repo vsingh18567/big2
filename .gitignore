@@ -87,3 +87,8 @@ play_evals/
 # Bot training outputs (final models are copied to models/)
 big2-bot/target/
 experiments/runs/
+experiments/opp/
+experiments/exit/*
+!experiments/exit/*.sh
+experiments/queue.txt
+experiments/queue.tmp

@@ -90,6 +90,7 @@ fn info_from_history_matches_game_info() {
                 assert_eq!(r.played[p], info.played[q]);
                 assert_eq!(r.counts[p], info.counts[q]);
                 assert_eq!(r.pass_min[p], info.pass_min[q]);
+                assert_eq!(r.style[p], info.style[q]);
                 assert_eq!(r.passed & (1 << p) != 0, info.passed & (1 << q) != 0);
             }
             assert_eq!(r.last_move, info.last_move);
