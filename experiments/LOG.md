@@ -167,3 +167,17 @@ Rollouts where opponents play the actual `smart` heuristic (128 worlds, a140 roo
 vs this benchmark, and is also why belief weighting with our policy hurt (wrong likelihood model). Hard-coding the
 benchmark heuristic into the bot would be fitting the test rather than playing better Big 2, so it is excluded;
 online opponent modelling is the natural next step beyond this project.
+
+### S6 root vs rollout net (vs smart, 256 worlds, lw 0; paired vs a140 root + roll256 rollouts = 0.579)
+| root | rollouts | win | paired Δ |
+|---|---|---:|---:|
+| g60 (ppo_g it60, net-only 0.52) | rollg60 (2x256 from g60) | 0.549 | −0.030 ± 0.029 |
+| a140 | a140 (3x512 teacher) | 0.546 | −0.033 ± 0.025 |
+| a140 | rollg60 | 0.558 | −0.021 ± 0.027 |
+| g60 | roll256 | **0.586** | +0.008 ± 0.014 |
+→ The rollout policy matters more than the root, and the best rollout policy is *not* the strongest player:
+roll256 (net-only 0.463) beats its own teacher a140 (0.48) as a rollout policy. Smoother/higher-entropy rollouts
+average better and model diverse opponents better. Testing rollout temperature next.
+Rollout temperature (root g60, paired vs roll256 rtemp 1 = 0.586): roll256 rtemp 1.5 −0.005 ± 0.025, rtemp 2.0
++0.005 ± 0.028; big g60 net as rollout policy at rtemp 1.5: −0.028 ± 0.029. → Temperature is not the explanation;
+the small a140-distilled student is simply a better rollout/opponent model than the big nets or the g60 student.

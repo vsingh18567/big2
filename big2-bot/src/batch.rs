@@ -146,6 +146,7 @@ pub fn forward_batch(
 /// Runs many games in lockstep, batching every network decision.
 pub struct BatchRoller {
     pub model: Arc<Model>,
+    pub extra: Vec<Arc<Model>>,
     bufs: BatchBufs,
     states: Vec<u8>,
     cands: Vec<u8>,
@@ -159,6 +160,7 @@ impl BatchRoller {
     pub fn new(model: Arc<Model>) -> Self {
         BatchRoller {
             model,
+            extra: Vec::new(),
             bufs: BatchBufs::default(),
             states: Vec::new(),
             cands: Vec::new(),
@@ -172,6 +174,13 @@ impl BatchRoller {
     /// Play every game to completion (or truncation) and return `me[i]`'s outcome per game.
     /// depth < 0: play to the end. Otherwise stop at me's `depth`-th future decision and use the value head.
     pub fn rollout(&mut self, games: &mut [Game], me: &[u8], depth: i32, temp: f32, lw: f32, rngs: &mut [Rng]) -> Vec<f32> {
+        self.rollout_mixed(games, me, &[], depth, temp, lw, rngs)
+    }
+
+    /// Like `rollout`, but `seat_model[i][seat]` selects which model plays each seat of game i
+    /// (0 = `self.model`, j = `self.extra[j-1]`). Empty = main model everywhere.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rollout_mixed(&mut self, games: &mut [Game], me: &[u8], seat_model: &[[u8; 4]], depth: i32, temp: f32, lw: f32, rngs: &mut [Rng]) -> Vec<f32> {
         let n = games.len();
         let (sd, ad) = (state_dim(), action_dim());
         let mut out = vec![f32::NAN; n];
@@ -214,65 +223,82 @@ impl BatchRoller {
             if need.is_empty() {
                 break;
             }
-            let rows = need.len();
-            self.states.resize(rows * sd, 0);
-            self.cands.clear();
-            self.owner.clear();
-            for (r, &i) in need.iter().enumerate() {
-                let info = games[i].info();
-                encode_state(&info, &mut self.states[r * sd..(r + 1) * sd]);
-                if trunc[r] {
-                    continue;
-                }
-                for &mv in &self.legal[i] {
-                    let off = self.cands.len();
-                    self.cands.resize(off + ad, 0);
-                    encode_action(&info, mv, &mut self.cands[off..off + ad]);
-                    self.owner.push(r as u32);
-                }
-            }
-            forward_batch(&self.model, &self.states, rows, &self.cands, &self.owner, &mut self.bufs, &mut self.values, &mut self.logits);
-            let mut c = 0;
             let mut finished = Vec::new();
-            for (r, &i) in need.iter().enumerate() {
-                if trunc[r] {
-                    out[i] = self.values[r];
-                    finished.push(i);
+            let nmodels = 1 + self.extra.len();
+            for mi in 0..nmodels {
+                // Rows whose acting seat is played by model `mi`.
+                let group: Vec<(usize, bool)> = need
+                    .iter()
+                    .zip(&trunc)
+                    .filter(|(i, _)| {
+                        let m = if seat_model.is_empty() { 0 } else { seat_model[**i][games[**i].turn as usize] as usize };
+                        m == mi
+                    })
+                    .map(|(&i, &t)| (i, t))
+                    .collect();
+                if group.is_empty() {
                     continue;
                 }
-                let k = self.legal[i].len();
-                let lg = &self.logits[c..c + k];
-                c += k;
-                let idx = if temp <= 0.0 {
-                    let mut b = 0;
-                    for j in 1..k {
-                        if lg[j] > lg[b] {
-                            b = j;
+                let rows = group.len();
+                self.states.resize(rows * sd, 0);
+                self.cands.clear();
+                self.owner.clear();
+                for (r, &(i, t)) in group.iter().enumerate() {
+                    let info = games[i].info();
+                    encode_state(&info, &mut self.states[r * sd..(r + 1) * sd]);
+                    if t {
+                        continue;
+                    }
+                    for &mv in &self.legal[i] {
+                        let off = self.cands.len();
+                        self.cands.resize(off + ad, 0);
+                        encode_action(&info, mv, &mut self.cands[off..off + ad]);
+                        self.owner.push(r as u32);
+                    }
+                }
+                let model = if mi == 0 { &self.model } else { &self.extra[mi - 1] };
+                forward_batch(model, &self.states, rows, &self.cands, &self.owner, &mut self.bufs, &mut self.values, &mut self.logits);
+                let mut c = 0;
+                for (r, &(i, t)) in group.iter().enumerate() {
+                    if t {
+                        out[i] = self.values[r];
+                        finished.push(i);
+                        continue;
+                    }
+                    let k = self.legal[i].len();
+                    let lg = &self.logits[c..c + k];
+                    c += k;
+                    let idx = if temp <= 0.0 {
+                        let mut b = 0;
+                        for j in 1..k {
+                            if lg[j] > lg[b] {
+                                b = j;
+                            }
                         }
-                    }
-                    b
-                } else {
-                    let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                    let mut sum = 0.0;
-                    let mut ps = [0f32; 512];
-                    let ps = &mut ps[..k.min(512)];
-                    for (j, p) in ps.iter_mut().enumerate() {
-                        *p = ((lg[j] - mx) / temp).exp();
-                        sum += *p;
-                    }
-                    let u = rngs[i].uniform() * sum;
-                    let mut acc = 0.0;
-                    let mut pick = k - 1;
-                    for (j, p) in ps.iter().enumerate() {
-                        acc += p;
-                        if u < acc {
-                            pick = j;
-                            break;
+                        b
+                    } else {
+                        let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                        let mut sum = 0.0;
+                        let mut ps = [0f32; 512];
+                        let ps = &mut ps[..k.min(512)];
+                        for (j, p) in ps.iter_mut().enumerate() {
+                            *p = ((lg[j] - mx) / temp).exp();
+                            sum += *p;
                         }
-                    }
-                    pick
-                };
-                games[i].step(self.legal[i][idx]);
+                        let u = rngs[i].uniform() * sum;
+                        let mut acc = 0.0;
+                        let mut pick = k - 1;
+                        for (j, p) in ps.iter().enumerate() {
+                            acc += p;
+                            if u < acc {
+                                pick = j;
+                                break;
+                            }
+                        }
+                        pick
+                    };
+                    games[i].step(self.legal[i][idx]);
+                }
             }
             if !finished.is_empty() {
                 active.retain(|i| !finished.contains(i));

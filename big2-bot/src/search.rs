@@ -78,6 +78,8 @@ impl Default for SearchConfig {
 pub struct SearchAgent {
     pub root: NetEval,
     pub roll_model: Arc<Model>,
+    /// Extra opponent models mixed into rollouts (per world, per opponent seat).
+    pub opp_models: Vec<Arc<Model>>,
     pub cfg: SearchConfig,
     pub label: String,
     pub last_stats: Vec<(u32, f32, f32, f32)>,
@@ -214,6 +216,7 @@ use std::time::{Duration, Instant};
 /// Returns one row of `cands.len()` outcomes per world.
 fn run_worlds(
     roll_model: &Arc<Model>,
+    extra: &[Arc<Model>],
     cfg: &SearchConfig,
     info: &Info,
     cands: &[u32],
@@ -227,13 +230,18 @@ fn run_worlds(
         let handles: Vec<_> = (0..nthreads)
             .map(|ti| {
                 let roll_model = roll_model.clone();
+                let extra: Vec<Arc<Model>> = extra.to_vec();
                 let seed = seeds[ti];
                 s.spawn(move || {
                     let mut rng = Rng::new(seed);
                     let mut rows: Vec<Vec<f32>> = Vec::new();
                     let chunk = cfg.batch.max(1);
                     let mut roller = Roller { eval: NetEval::new(roll_model.clone()), legal: Vec::with_capacity(128) };
-                    let mut broller = (cfg.batch > 0).then(|| BatchRoller::new(roll_model));
+                    let mut broller = (cfg.batch > 0).then(|| {
+                        let mut b = BatchRoller::new(roll_model);
+                        b.extra = extra.clone();
+                        b
+                    });
                     let mut first = true;
                     let mut last_chunk = Duration::ZERO;
                     loop {
@@ -277,7 +285,23 @@ fn run_worlds(
                                     }
                                 }
                                 let mes = vec![me as u8; games.len()];
-                                let out = br.rollout(&mut games, &mes, cfg.depth, cfg.rtemp, cfg.lw, &mut rngs);
+                                let mut seat_model: Vec<[u8; 4]> = Vec::new();
+                                if !br.extra.is_empty() {
+                                    // Per world: each opponent seat gets a model drawn from {main, extra...}.
+                                    let nm = 1 + br.extra.len() as u32;
+                                    for _ in wchunk {
+                                        let mut sm = [0u8; 4];
+                                        for (p, m) in sm.iter_mut().enumerate() {
+                                            if p != me {
+                                                *m = rng.below(nm) as u8;
+                                            }
+                                        }
+                                        for _ in 0..k {
+                                            seat_model.push(sm);
+                                        }
+                                    }
+                                }
+                                let out = br.rollout_mixed(&mut games, &mes, &seat_model, cfg.depth, cfg.rtemp, cfg.lw, &mut rngs);
                                 for row in out.chunks(k) {
                                     rows.push(row.to_vec());
                                 }
@@ -328,7 +352,7 @@ impl Agent for SearchAgent {
         if cfg.time_ms <= 0.0 {
             let worlds = self.sample_worlds(info, hist, cfg.worlds, rng);
             let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-            let rows = run_worlds(&roll_model, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
+            let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
             for r in &rows {
                 for (c, v) in r.iter().enumerate() {
                     sums[c] += *v as f64;
@@ -348,7 +372,7 @@ impl Agent for SearchAgent {
                 let now = Instant::now();
                 let p1 = now + (deadline - now).mul_f64(cfg.prune_frac);
                 let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-                let rows = run_worlds(&roll_model, &cfg, info, &moves, &src_until(p1), &seeds);
+                let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &moves, &src_until(p1), &seeds);
                 for r in &rows {
                     for (c, v) in r.iter().enumerate() {
                         sums[c] += *v as f64;
@@ -372,7 +396,7 @@ impl Agent for SearchAgent {
             if active.len() > 1 {
                 let sub: Vec<u32> = active.iter().map(|&c| moves[c]).collect();
                 let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-                let rows = run_worlds(&roll_model, &cfg, info, &sub, &src_until(deadline), &seeds);
+                let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &sub, &src_until(deadline), &seeds);
                 for r in &rows {
                     for (j, v) in r.iter().enumerate() {
                         sums[active[j]] += *v as f64;
@@ -406,15 +430,17 @@ impl Agent for SearchAgent {
     }
 }
 
-pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
+pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Vec<String>) {
     let mut cfg = SearchConfig::default();
     let mut net = String::new();
     let mut rollnet = None;
+    let mut mix = Vec::new();
     for kv in s.split('+') {
         let (k, v) = kv.split_once('=').unwrap_or_else(|| panic!("bad search option {kv}"));
         match k {
             "net" => net = v.to_string(),
             "rollnet" => rollnet = Some(v.to_string()),
+            "mix" => mix = v.split('|').map(|x| x.to_string()).collect(),
             "worlds" => cfg.worlds = v.parse().unwrap(),
             "k" => cfg.topk = v.parse().unwrap(),
             "rtemp" => cfg.rtemp = v.parse().unwrap(),
@@ -434,7 +460,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
             other => panic!("unknown search option {other}"),
         }
     }
-    (cfg, net, rollnet)
+    (cfg, net, rollnet, mix)
 }
 
 pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> Box<dyn Agent> {
@@ -442,8 +468,9 @@ pub fn make_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> 
 }
 
 pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) -> SearchAgent {
-    let (cfg, net, rollnet) = parse_search_config(&parts.join(":"));
+    let (cfg, net, rollnet, mix) = parse_search_config(&parts.join(":"));
     let model = cache.get(&net);
     let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
-    SearchAgent { root: NetEval::new(model), roll_model, cfg, label: spec.to_string(), last_stats: Vec::new() }
+    let opp_models = mix.iter().map(|p| cache.get(p)).collect();
+    SearchAgent { root: NetEval::new(model), roll_model, opp_models, cfg, label: spec.to_string(), last_stats: Vec::new() }
 }
