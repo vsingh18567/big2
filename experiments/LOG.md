@@ -334,3 +334,5 @@ ppo_i pool, so the fast network can learn style-dependent play (it cannot use th
   from ppo_i it300 (it0 entropy now 0.275, as expected). Other runs were launched before the edit (ppo_k it0 entropy
   0.311 confirms its warm start).
 - ppo_i finished (it299: 0.548 / 0.752 / 0.916); ppo_k it199: 0.556 / 0.750 / 0.907 (500-deal in-training evals).
+- Full-budget check (950 ms x 14 threads, sequential games, vs smart, deals 0–99 of seed 5): 0.593 vs the 256-world
+  fixed config on the same 400 games 0.598 (−0.005 ± 0.035) → saturated; the 1 s budget is ample.
