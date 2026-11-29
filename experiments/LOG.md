@@ -252,3 +252,39 @@ Distil ppo_h it120 → 4x1024 / joint 512 / head 256 student (`big_from_h`), the
 | ppo_g it60 | 0.513 | 0.705 | 0.868 |
 Head-to-head (8000 games): ppo_i vs 3x ppo_h 0.245 [0.235, 0.254]; ppo_h vs 3x ppo_i 0.256 → ppo_i trades ≈1 pt of
 self-play strength for heuristic exploitation.
+
+### S10 root ppo_i it40 vs ppo_g it60 (roll256, 256 worlds, paired, 200 deals)
+smart 0.591 (+0.005 ± 0.009), greedy 0.715 (+0.006 ± 0.012), random 0.901 (+0.009 ± 0.007). The root net only chooses
+the candidate set, so a better root adds little. Search currently: **smart 0.591 / greedy 0.715 / random 0.901**.
+
+### Where things stand (21:15)
+- Search is saturated in this paradigm (worlds, k, temperature, truncation, mixtures, prior blending all flat).
+  The dominant remaining gap is the opponent model (D1/D2), which is deliberately not fitted to the benchmark.
+- Remaining live experiments: warm-started big net (E10), rollout student from ppo_h (rollcmp, 400 deals), continued PPO.
+- Final held-out evaluation (`experiments/final_eval.sh`) planned for ~07:00–08:00.
+
+### S11 rollout student of ppo_h it120 vs roll256 (root i40, 400 deals seed 31, paired)
+rollh120 0.553 vs roll256 0.576: **−0.023 ± 0.020**. Students of the heuristic-pool nets (g60, h120) are consistently
+worse rollout policies than the a-family student. Keep roll256.
+
+### E11 learned style-conditioned opponent model (21:20)
+Motivation: D1/D2 show the opponent model is the dominant lever. Instead of hard-coding the benchmark heuristics, learn
+a single opponent model by behaviour cloning on a *population* (our nets ppo_h/ppo_i/ppo_a-it40/roll256 sampled at
+temp 1, plus smart/greedy/random — the same kind of exposure the PPO pool already has), conditioned on public
+per-player style statistics (`style.rs`: response pass rate, mean overshoot when beating, lead-type mix, mean lead
+rank, early high-card rate). In rollouts the model plays the opponent seats with each opponent's *observed* style.
+- Data: 40k games, 1.23M decisions (19 s). Model 2x256 (`bc.py`), 6 epochs.
+- Val accuracy / NLL by population member (with style → without style):
+  smart 0.850 / 0.496 vs 0.824 / 0.574; greedy 0.853 / 0.493 vs 0.805 / 0.633; nets ≈0.68 / 0.8 either way;
+  random 0.277 / 1.93 (unpredictable, as expected). Style features identify the deterministic players.
+- Search with the opponent model playing all opponent seats in rollouts (`mix=oppext+mixonly=1`, roll256 for my seat,
+  root i40, 256 worlds), paired vs the same search without it:
+  | vs | without | with opp model | Δ |
+  |---|---:|---:|---:|
+  | smart | 0.591 | **0.623** | +0.031 ± 0.029 |
+  | greedy | 0.715 | **0.791** | +0.076 ± 0.026 |
+  | random | 0.901 | **0.921** | +0.020 ± 0.022 |
+  | 3x net g60 (argmax) | 0.294 | 0.263 | **−0.031 ± 0.029** |
+  Near the diagnostic ceilings vs heuristics, but *worse* vs our own net. Likely cause: the population only contained
+  temperature-1 sampled nets, while the eval opponent plays argmax (a deterministic style the model never saw).
+  → pop3/pop4 add argmax nets (h120, i40, g60, a140) to the population; retraining (opp_v2).

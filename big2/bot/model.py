@@ -25,9 +25,9 @@ def feature_spec() -> dict:
 
 class Net(nn.Module):
     def __init__(self, state_dim: int, action_dim: int, hidden: int = 512, depth: int = 3, joint: int = 256,
-                 head: tuple[int, ...] = (128,)):
+                 head: tuple[int, ...] = (128,), ext: bool = False):
         super().__init__()
-        self.config = dict(hidden=hidden, depth=depth, joint=joint, head=list(head))
+        self.config = dict(hidden=hidden, depth=depth, joint=joint, head=list(head), ext=ext)
         self.tower = nn.ModuleList([nn.Linear(state_dim if i == 0 else hidden, hidden) for i in range(depth)])
         self.value = nn.Linear(hidden, 1)
         self.ph = nn.Linear(hidden, joint)
@@ -35,8 +35,9 @@ class Net(nn.Module):
         dims = [joint, *head, 1]
         self.head = nn.ModuleList([nn.Linear(dims[i], dims[i + 1]) for i in range(len(dims) - 1)])
         spec = feature_spec()
-        assert spec["state_dim"] == state_dim and spec["action_dim"] == action_dim
-        self.register_buffer("state_scale", torch.tensor(spec["state_scale"], dtype=torch.float32))
+        assert spec["ext_state_dim" if ext else "state_dim"] == state_dim and spec["action_dim"] == action_dim
+        scale = spec["ext_scale" if ext else "state_scale"]
+        self.register_buffer("state_scale", torch.tensor(scale, dtype=torch.float32))
         self.register_buffer("action_scale", torch.tensor(spec["action_scale"], dtype=torch.float32))
 
     def trunk(self, states_u8: torch.Tensor) -> torch.Tensor:
@@ -55,9 +56,9 @@ class Net(nn.Module):
         return v, self.head[-1](z).squeeze(-1)
 
 
-def make_net(**kw) -> Net:
+def make_net(ext: bool = False, **kw) -> Net:
     spec = feature_spec()
-    return Net(spec["state_dim"], spec["action_dim"], **kw)
+    return Net(spec["ext_state_dim" if ext else "state_dim"], spec["action_dim"], ext=ext, **kw)
 
 
 def export_weights(net: Net, path: str | Path) -> None:

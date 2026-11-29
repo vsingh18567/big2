@@ -52,6 +52,10 @@ pub struct SearchConfig {
     pub diag: u8,
     /// Opponent seats use only the `mix` models (the main rollout net plays only my seat).
     pub mix_only: bool,
+    /// Worlds used for per-opponent model selection (0 = off).
+    pub select: usize,
+    /// Log-likelihood margin the opponent model must win by.
+    pub select_margin: f32,
 }
 
 impl Default for SearchConfig {
@@ -74,6 +78,8 @@ impl Default for SearchConfig {
             prune_frac: 0.3,
             diag: 0,
             mix_only: false,
+            select: 0,
+            select_margin: 0.0,
         }
     }
 }
@@ -83,6 +89,8 @@ pub struct SearchAgent {
     pub roll_model: Arc<Model>,
     /// Extra opponent models mixed into rollouts (per world, per opponent seat).
     pub opp_models: Vec<Arc<Model>>,
+    /// Seat → model chosen by the last model-selection step (0 = rollout net, 1 = opponent model).
+    pub last_choice: [u8; 4],
     pub cfg: SearchConfig,
     pub label: String,
     pub last_stats: Vec<(u32, f32, f32, f32)>,
@@ -185,7 +193,9 @@ impl SearchAgent {
         let m = n * self.cfg.belief;
         let pool: Vec<[u64; 4]> = (0..m).map(|_| sample_world(info, rng)).collect();
         let mut bufs = crate::batch::BatchBufs::default();
-        let ll = crate::batch::history_loglik_batch(&self.roll_model, info, hist, &pool, &mut bufs);
+        // Likelihood model: the learned opponent model if configured, else the rollout policy.
+        let lmodel = self.opp_models.first().unwrap_or(&self.roll_model).clone();
+        let ll = crate::batch::history_loglik_batch(&lmodel, info, hist, &pool, &mut bufs);
         let beta = self.cfg.bbeta;
         let mx = ll.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let w: Vec<f64> = ll.iter().map(|l| (beta as f64 * (l - mx) as f64).exp()).collect();
@@ -225,6 +235,7 @@ use std::time::{Duration, Instant};
 fn run_worlds(
     roll_model: &Arc<Model>,
     extra: &[Arc<Model>],
+    fixed_seats: Option<[u8; 4]>,
     cfg: &SearchConfig,
     info: &Info,
     cands: &[u32],
@@ -294,7 +305,9 @@ fn run_worlds(
                                 }
                                 let mes = vec![me as u8; games.len()];
                                 let mut seat_model: Vec<[u8; 4]> = Vec::new();
-                                if !br.extra.is_empty() {
+                                if let Some(fs) = fixed_seats {
+                                    seat_model = vec![fs; games.len()];
+                                } else if !br.extra.is_empty() {
                                     // Per world: each opponent seat gets a model drawn from {main, extra...}.
                                     let nm = 1 + br.extra.len() as u32;
                                     for _ in wchunk {
@@ -354,13 +367,36 @@ impl Agent for SearchAgent {
         let nthreads = cfg.threads.max(1);
         let moves: Vec<u32> = cands.iter().map(|c| c.0).collect();
         let roll_model = self.roll_model.clone();
+        // Bayesian model selection per opponent: "plays like me" (rollout net) vs the learned opponent model.
+        let seat_choice: Option<[u8; 4]> = if cfg.select > 0 && !self.opp_models.is_empty() {
+            let mut choice = [0u8; 4];
+            if !hist.is_empty() {
+                let ws: Vec<[u64; 4]> = (0..cfg.select).map(|_| sample_world(info, rng)).collect();
+                let mut bufs = crate::batch::BatchBufs::default();
+                let a = crate::batch::history_loglik_per_player(&self.roll_model, info, hist, &ws, &mut bufs);
+                let b = crate::batch::history_loglik_per_player(&self.opp_models[0], info, hist, &ws, &mut bufs);
+                let lme = |rows: &[[f32; 4]], p: usize| {
+                    let mx = rows.iter().map(|r| r[p]).fold(f32::NEG_INFINITY, f32::max);
+                    mx + (rows.iter().map(|r| ((r[p] - mx) as f64).exp()).sum::<f64>() / rows.len() as f64).ln() as f32
+                };
+                for p in 0..4 {
+                    if p != info.me as usize && lme(&b, p) > lme(&a, p) + cfg.select_margin {
+                        choice[p] = 1;
+                    }
+                }
+            }
+            self.last_choice = choice;
+            Some(choice)
+        } else {
+            None
+        };
         // Per candidate: sum of outcomes and count over all worlds it was evaluated on.
         let mut sums = vec![0f64; cands.len()];
         let mut counts = vec![0usize; cands.len()];
         if cfg.time_ms <= 0.0 {
             let worlds = self.sample_worlds(info, hist, cfg.worlds, rng);
             let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-            let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
+            let rows = run_worlds(&roll_model, &self.opp_models, seat_choice, &cfg, info, &moves, &WorldSource::Fixed(&worlds), &seeds);
             for r in &rows {
                 for (c, v) in r.iter().enumerate() {
                     sums[c] += *v as f64;
@@ -380,7 +416,7 @@ impl Agent for SearchAgent {
                 let now = Instant::now();
                 let p1 = now + (deadline - now).mul_f64(cfg.prune_frac);
                 let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-                let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &moves, &src_until(p1), &seeds);
+                let rows = run_worlds(&roll_model, &self.opp_models, seat_choice, &cfg, info, &moves, &src_until(p1), &seeds);
                 for r in &rows {
                     for (c, v) in r.iter().enumerate() {
                         sums[c] += *v as f64;
@@ -404,7 +440,7 @@ impl Agent for SearchAgent {
             if active.len() > 1 {
                 let sub: Vec<u32> = active.iter().map(|&c| moves[c]).collect();
                 let seeds: Vec<u64> = (0..nthreads).map(|_| rng.next_u64()).collect();
-                let rows = run_worlds(&roll_model, &self.opp_models, &cfg, info, &sub, &src_until(deadline), &seeds);
+                let rows = run_worlds(&roll_model, &self.opp_models, seat_choice, &cfg, info, &sub, &src_until(deadline), &seeds);
                 for r in &rows {
                     for (j, v) in r.iter().enumerate() {
                         sums[active[j]] += *v as f64;
@@ -467,6 +503,8 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             "diag_smart" => cfg.diag = if v == "1" { 1 } else { 0 },
             "diag" => cfg.diag = match v { "smart" => 1, "greedy" => 2, "random" => 3, _ => 0 },
             "mixonly" => cfg.mix_only = v == "1",
+            "select" => cfg.select = v.parse().unwrap(),
+            "smargin" => cfg.select_margin = v.parse().unwrap(),
             other => panic!("unknown search option {other}"),
         }
     }
@@ -482,5 +520,5 @@ pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) ->
     let model = cache.get(&net);
     let roll_model = rollnet.map(|p| cache.get(&p)).unwrap_or_else(|| model.clone());
     let opp_models = mix.iter().map(|p| cache.get(p)).collect();
-    SearchAgent { root: NetEval::new(model), roll_model, opp_models, cfg, label: spec.to_string(), last_stats: Vec::new() }
+    SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], cfg, label: spec.to_string(), last_stats: Vec::new() }
 }

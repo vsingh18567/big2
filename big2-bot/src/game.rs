@@ -27,6 +27,8 @@ pub struct Game {
     /// pass_min[player][class]: the weakest move (strength byte) this player passed on,
     /// classes = singles, pairs, triples, five-card. `NO_PASS` if none.
     pub pass_min: [[u8; 4]; 4],
+    /// Public play-style statistics per player.
+    pub style: [crate::style::Style; 4],
 }
 
 #[inline]
@@ -71,6 +73,7 @@ impl Game {
             winner: 255,
             n_actions: 0,
             pass_min: [[NO_PASS; 4]; 4],
+            style: [crate::style::Style::default(); 4],
         }
     }
 
@@ -129,6 +132,7 @@ impl Game {
         debug_assert!(!self.done);
         let t = tables();
         let p = self.turn as usize;
+        crate::style::update(&mut self.style[p], t, self.last_move, mv, self.hands[p].count_ones());
         if mv == PASS {
             if self.last_move != NONE {
                 let c = class_of(t.ncards[self.last_move as usize]);

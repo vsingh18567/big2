@@ -23,6 +23,7 @@ pub struct Info {
     pub first_turn: bool,
     pub n_actions: u16,
     pub pass_min: [[u8; 4]; 4],
+    pub style: [crate::style::Style; 4],
 }
 
 impl Info {
@@ -65,6 +66,7 @@ impl Game {
             first_turn: self.first_turn,
             n_actions: self.n_actions,
             pass_min: self.pass_min,
+            style: self.style,
         }
     }
 
@@ -82,6 +84,7 @@ impl Game {
             winner: 255,
             n_actions: info.n_actions,
             pass_min: info.pass_min,
+            style: info.style,
         }
     }
 }
@@ -100,8 +103,14 @@ pub fn info_from_history(me: u8, hand: u64, hist: &[Action]) -> Info {
     let mut passed = 0u8;
     let mut first_turn = true;
     let mut pass_min = [[NO_PASS; 4]; 4];
+    let mut style = [crate::style::Style::default(); 4];
+    let mut played_count = [0u32; 4];
     for a in hist {
         let p = a.actor as usize;
+        crate::style::update(&mut style[p], t, last_move, a.mv, 13 - played_count[p]);
+        if a.mv != PASS {
+            played_count[p] += t.ncards[a.mv as usize] as u32;
+        }
         if a.mv == PASS {
             if last_move != NONE {
                 let c = class_of(t.ncards[last_move as usize]);
@@ -139,5 +148,6 @@ pub fn info_from_history(me: u8, hand: u64, hist: &[Action]) -> Info {
         first_turn,
         n_actions: hist.len() as u16,
         pass_min,
+        style,
     }
 }

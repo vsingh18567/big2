@@ -14,6 +14,8 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use crate::features::{action_dim, spec, state_dim};
+#[allow(unused_imports)]
+use crate::features::ext_state_dim;
 
 pub struct Dense {
     pub inp: usize,
@@ -117,6 +119,8 @@ pub struct Model {
     pub head: Vec<Dense>,
     pub hidden: usize,
     pub joint: usize,
+    /// Input includes the acting player's style features (opponent model).
+    pub ext: bool,
 }
 
 /// Per-thread scratch buffers.
@@ -173,12 +177,13 @@ impl Model {
         let value = Dense::from_torch(need("value.weight"), get("value.bias"));
         let ph = Dense::from_torch(need("ph.weight"), get("ph.bias"));
         let pa = Dense::from_torch(need("pa.weight"), None);
-        assert_eq!(tower[0].inp, state_dim(), "state dim mismatch: retrain or re-export");
+        let ext = tower[0].inp == crate::features::ext_state_dim();
+        assert!(ext || tower[0].inp == state_dim(), "state dim mismatch: retrain or re-export");
         assert_eq!(pa.inp, action_dim(), "action dim mismatch");
         assert_eq!(head.last().unwrap().out, 1);
         let hidden = tower.last().unwrap().out;
         let joint = ph.out;
-        Model { tower, value, ph, pa, head, hidden, joint }
+        Model { tower, value, ph, pa, head, hidden, joint, ext }
     }
 
     /// Run the state tower; returns the value and leaves `ph(h)` in scratch.
@@ -188,7 +193,8 @@ impl Model {
         s.a.resize(maxw, 0.0);
         s.b.resize(maxw, 0.0);
         let first = &self.tower[0];
-        first.forward_u8(state, &sp.state_scale, &mut s.a[..first.out], true);
+        let scale = if self.ext { &sp.ext_scale } else { &sp.state_scale };
+        first.forward_u8(state, scale, &mut s.a[..first.out], true);
         relu(&mut s.a[..first.out]);
         let mut width = first.out;
         for d in &self.tower[1..] {

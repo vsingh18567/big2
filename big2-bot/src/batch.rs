@@ -105,7 +105,8 @@ pub fn forward_batch(
     logits: &mut Vec<f32>,
 ) {
     let sp = spec();
-    u8_batch(&m.tower[0], states, &sp.state_scale, rows, &mut bufs.tmp, &mut bufs.h, true, true);
+    let scale = if m.ext { &sp.ext_scale } else { &sp.state_scale };
+    u8_batch(&m.tower[0], states, scale, rows, &mut bufs.tmp, &mut bufs.h, true, true);
     for d in &m.tower[1..] {
         dense_batch(d, &bufs.h, rows, &mut bufs.h2, true);
         std::mem::swap(&mut bufs.h, &mut bufs.h2);
@@ -245,12 +246,18 @@ impl BatchRoller {
                     continue;
                 }
                 let rows = group.len();
-                self.states.resize(rows * sd, 0);
+                let model = if mi == 0 { self.model.clone() } else { self.extra[mi - 1].clone() };
+                let sdm = if model.ext { crate::features::ext_state_dim() } else { sd };
+                self.states.resize(rows * sdm, 0);
                 self.cands.clear();
                 self.owner.clear();
                 for (r, &(i, t)) in group.iter().enumerate() {
                     let info = games[i].info();
-                    encode_state(&info, &mut self.states[r * sd..(r + 1) * sd]);
+                    if model.ext {
+                        crate::features::encode_state_ext(&info, &mut self.states[r * sdm..(r + 1) * sdm]);
+                    } else {
+                        encode_state(&info, &mut self.states[r * sdm..(r + 1) * sdm]);
+                    }
                     if t {
                         continue;
                     }
@@ -261,8 +268,7 @@ impl BatchRoller {
                         self.owner.push(r as u32);
                     }
                 }
-                let model = if mi == 0 { &self.model } else { &self.extra[mi - 1] };
-                forward_batch(model, &self.states, rows, &self.cands, &self.owner, &mut self.bufs, &mut self.values, &mut self.logits);
+                forward_batch(&model, &self.states, rows, &self.cands, &self.owner, &mut self.bufs, &mut self.values, &mut self.logits);
                 let mut c = 0;
                 for (r, &(i, t)) in group.iter().enumerate() {
                     if t {
@@ -323,7 +329,19 @@ pub fn history_loglik_batch(
     worlds: &[[u64; 4]],
     bufs: &mut BatchBufs,
 ) -> Vec<f32> {
-    let (sd, ad) = (state_dim(), action_dim());
+    history_loglik_per_player(model, info, hist, worlds, bufs).iter().map(|r| r.iter().sum()).collect()
+}
+
+/// Per world, per player: log-likelihood of that player's non-forced public actions under `model`.
+pub fn history_loglik_per_player(
+    model: &Model,
+    info: &crate::info::Info,
+    hist: &[crate::info::Action],
+    worlds: &[[u64; 4]],
+    bufs: &mut BatchBufs,
+) -> Vec<[f32; 4]> {
+    let sd = if model.ext { crate::features::ext_state_dim() } else { state_dim() };
+    let ad = action_dim();
     let me = info.me as usize;
     let n = worlds.len();
     let mut games: Vec<Game> = worlds
@@ -336,7 +354,7 @@ pub fn history_loglik_batch(
             Game::from_hands(init)
         })
         .collect();
-    let mut ll = vec![0f32; n];
+    let mut ll = vec![[0f32; 4]; n];
     let mut legal = Vec::with_capacity(128);
     let mut states = Vec::new();
     let mut cands = Vec::new();
@@ -361,7 +379,11 @@ pub fn history_loglik_batch(
                 let r = chosen_flat.len();
                 let off = states.len();
                 states.resize(off + sd, 0);
-                encode_state(&info_p, &mut states[off..]);
+                if model.ext {
+                    crate::features::encode_state_ext(&info_p, &mut states[off..]);
+                } else {
+                    encode_state(&info_p, &mut states[off..]);
+                }
                 let cs = owner.len();
                 for &m in &legal {
                     let o = cands.len();
@@ -379,7 +401,7 @@ pub fn history_loglik_batch(
                     let lg = &logits[cs..cs + k];
                     let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                     let lse = mx + lg.iter().map(|l| (l - mx).exp()).sum::<f32>().ln();
-                    ll[wi] += (lg[chosen_idx[r]] - lse).max(-14.0);
+                    ll[wi][p] += (lg[chosen_idx[r]] - lse).max(-14.0);
                 }
             }
         }
