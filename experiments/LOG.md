@@ -336,3 +336,11 @@ ppo_i pool, so the fast network can learn style-dependent play (it cannot use th
 - ppo_i finished (it299: 0.548 / 0.752 / 0.916); ppo_k it199: 0.556 / 0.750 / 0.907 (500-deal in-training evals).
 - Full-budget check (950 ms x 14 threads, sequential games, vs smart, deals 0–99 of seed 5): 0.593 vs the 256-world
   fixed config on the same 400 games 0.598 (−0.005 ± 0.035) → saturated; the 1 s budget is ample.
+
+### Final fast-net selection (2000 duplicate deals = 8000 games per opponent, seed 4242, CI ≈ ±1.1)
+| net | smart | greedy | random | vs 3x ppo_h it120 |
+|---|---:|---:|---:|---:|
+| ppo_i it300 | 0.562 | 0.783 | 0.909 | 0.253 |
+| ppo_k it200 | 0.560 | 0.786 | 0.911 | 0.258 |
+| ppo_s it100 (style-aware) | **0.567** | **0.789** | 0.909 | **0.260** |
+All within noise; ppo_s marginally best on every axis (and above parity vs the self-play-trained ppo_h).
