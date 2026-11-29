@@ -29,7 +29,10 @@ MODELS = ROOT / "models"
 PRESETS = {
     "fast": f"net:{MODELS / 'policy.bin'}",
     "best": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}+mix={MODELS / 'opponent.bin'}"
-             "+select=64+smargin=0.5+tprior=5+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
+             "+select=64+smargin=0.5+tprior=5+belief=8+bbeta=-0.25+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
+    # Previous best (before belief weighting over hidden hands was fixed and enabled).
+    "best-v1": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}+mix={MODELS / 'opponent.bin'}"
+                "+select=64+smargin=0.5+tprior=5+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
     # Same search without the learned opponent model (opponents modelled as our own rollout policy).
     "best-noopp": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}"
                    "+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),

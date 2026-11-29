@@ -446,3 +446,8 @@ tempering (`bbeta<0` = choose the largest beta ≤ 1 with ESS ≥ |bbeta|·pool;
   | + belief=8 bbeta=−0.25 (likelihood under the learned opponent model) | **0.655** | **+0.026 ± 0.018** | 392 |
   | select=512 + bsel=1 (per-opponent selected model) bbeta=−0.25 | 0.636 | +0.007 ± 0.018 | 231 |
   With working tempering, belief weighting helps vs the heuristic too (previously always negative).
+- gs6 full shipped config + belief=8 bbeta=−0.25 (likelihood under the learned opponent model), paired vs without:
+  3x net +0.006 ± 0.019 (0.2756 vs 0.2700, seed 5 = gs1 deals); greedy **+0.020 ± 0.016** (0.820 vs 0.800, 300
+  deals); random −0.005 ± 0.018 (0.9325 vs 0.9375). Time mode (ms=950, 14 threads): 436 ms/decision vs 439 without
+  (belief likelihoods are parallel and inside the budget).
+  → **Adopted**: `best` preset now adds `belief=8+bbeta=-0.25`; the previous config is kept as `best-v1`.
