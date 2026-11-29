@@ -49,7 +49,7 @@ pub struct SearchConfig {
     /// Fraction of the time budget spent before pruning.
     pub prune_frac: f64,
     /// DIAGNOSTIC ONLY: opponents in rollouts play the smart heuristic (unbatched path).
-    pub diag_smart: bool,
+    pub diag: u8,
     /// Opponent seats use only the `mix` models (the main rollout net plays only my seat).
     pub mix_only: bool,
 }
@@ -72,7 +72,7 @@ impl Default for SearchConfig {
             pool: 512,
             prune: 0.0,
             prune_frac: 0.3,
-            diag_smart: false,
+            diag: 0,
             mix_only: false,
         }
     }
@@ -137,9 +137,14 @@ impl Roller {
             }
             let p = g.turn as usize;
             let info = g.info();
-            if cfg.diag_smart && p != me {
-                // DIAGNOSTIC ONLY: model opponents as the benchmark heuristic (upper-bound probe).
-                g.step(crate::heuristics::smart_move(&info, &self.legal));
+            if cfg.diag > 0 && p != me {
+                // DIAGNOSTIC ONLY: model opponents as the true benchmark heuristic (upper-bound probe).
+                let mv = match cfg.diag {
+                    1 => crate::heuristics::smart_move(&info, &self.legal),
+                    2 => crate::heuristics::greedy_move(&self.legal),
+                    _ => crate::heuristics::random_move(&self.legal, rng),
+                };
+                g.step(mv);
                 continue;
             }
             if p == me && cfg.depth >= 0 && my_decisions >= cfg.depth {
@@ -459,7 +464,8 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             "pool" => cfg.pool = v.parse().unwrap(),
             "prune" => cfg.prune = v.parse().unwrap(),
             "pfrac" => cfg.prune_frac = v.parse().unwrap(),
-            "diag_smart" => cfg.diag_smart = v == "1",
+            "diag_smart" => cfg.diag = if v == "1" { 1 } else { 0 },
+            "diag" => cfg.diag = match v { "smart" => 1, "greedy" => 2, "random" => 3, _ => 0 },
             "mixonly" => cfg.mix_only = v == "1",
             other => panic!("unknown search option {other}"),
         }

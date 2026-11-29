@@ -216,3 +216,21 @@ better than greedy (always lowest) or random. Testing blending the net prior int
 ### E9 ppo_i — heavier heuristic pool (self 0.3 / smart 0.2 / greedy 0.15 / random 0.15 / past 0.2) from ppo_h it80 (20:50)
 | 3x net g60 (our own strong policy) | 0.25 (parity) | **0.294** [0.263, 0.326] | +4.4 |
 → Search is also clearly stronger than equal-strength network opponents (≈17% relative), not just vs heuristics.
+
+### PPO status (21:00)
+ppo_h it119 0.531 / 0.697 / 0.883; ppo_i it19 0.530 / 0.708 / 0.886; ppo_g it189 0.518 / 0.698 / 0.864 → ppo_g stopped.
+ExIt round 2: 4 chunks, 165k searched decisions in 37 min (search player vs pool ≈0.60).
+
+### S9 blend net prior into the final choice (score = Q + c·log prior), paired vs c=0
+| opp | c=0.02 | c=0.05 |
+|---|---:|---:|
+| greedy | +0.023 ± 0.027 | +0.030 ± 0.028 |
+| random | +0.001 ± 0.022 | −0.015 ± 0.024 |
+| smart | −0.011 ± 0.029 | −0.025 ± 0.030 |
+→ Trades greedy for smart; no net gain. Keep c=0.
+
+### X2 result (21:10)
+Distilled 165k round-2 decisions (256-world search with roll256 rollouts) into ppo_h it60 (tau 0.02, eps 0.1, 3 epochs):
+val agree 0.594 → 0.602; net-only smart 0.520 / greedy 0.695 / random 0.887 vs base 0.521 / 0.691 / 0.883 → **no gain**.
+The net already agrees with search where search is confident; the disagreements are near-ties dominated by rollout
+noise, so there is little learnable signal. ExIt abandoned; generation stopped to free CPU.
