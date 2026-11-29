@@ -23,6 +23,19 @@ OBS_PUBLIC_HISTORY_START = 135
 PUBLIC_HISTORY_LEN = 16
 SLOT_DIM = 74
 
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
+MODELS = ROOT / "models"
+#: Named bot configurations. "fast": network only (~0.1 ms/move). "best": rollout search (~1 s/move, all cores).
+PRESETS = {
+    "fast": f"net:{MODELS / 'policy.bin'}",
+    "best": (f"search:net={MODELS / 'policy.bin'}+rollnet={MODELS / 'rollout.bin'}"
+             "+ms=950+threads=14+batch=16+k=8+minp=0.01+lw=0.02"),
+}
+
+
+def resolve_spec(spec: str) -> str:
+    return PRESETS.get(spec, spec)
+
 
 class HarnessBot:
     """Callable `(batch, row, metadata) -> move_id` wrapping a Rust agent spec."""
@@ -30,7 +43,7 @@ class HarnessBot:
     def __init__(self, spec: str, seed: int = 0):
         import big2_bot
 
-        self.bot = big2_bot.Bot(spec, seed)
+        self.bot = big2_bot.Bot(resolve_spec(spec), seed)
         self.history: list[tuple[int, int]] = []
         self._mask_to_id: dict[int, int] | None = None
         self._bit_weights = (1 << np.arange(52, dtype=np.uint64)).astype(np.uint64)
@@ -77,7 +90,7 @@ def main() -> None:
     from big2.benchmarks.evaluate import evaluate
 
     p = argparse.ArgumentParser()
-    p.add_argument("--spec", required=True)
+    p.add_argument("--spec", required=True, help="agent spec or preset name: " + ", ".join(PRESETS))
     p.add_argument("--opponent", default="smart")
     p.add_argument("--games", type=int, default=1000)
     p.add_argument("--seed", type=int, default=123)

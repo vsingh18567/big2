@@ -48,6 +48,8 @@ pub struct SearchConfig {
     pub prune: f64,
     /// Fraction of the time budget spent before pruning.
     pub prune_frac: f64,
+    /// DIAGNOSTIC ONLY: opponents in rollouts play the smart heuristic (unbatched path).
+    pub diag_smart: bool,
 }
 
 impl Default for SearchConfig {
@@ -68,6 +70,7 @@ impl Default for SearchConfig {
             pool: 512,
             prune: 0.0,
             prune_frac: 0.3,
+            diag_smart: false,
         }
     }
 }
@@ -129,6 +132,11 @@ impl Roller {
             }
             let p = g.turn as usize;
             let info = g.info();
+            if cfg.diag_smart && p != me {
+                // DIAGNOSTIC ONLY: model opponents as the benchmark heuristic (upper-bound probe).
+                g.step(crate::heuristics::smart_move(&info, &self.legal));
+                continue;
+            }
             if p == me && cfg.depth >= 0 && my_decisions >= cfg.depth {
                 return self.eval.value(&info);
             }
@@ -422,6 +430,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>) {
             "pool" => cfg.pool = v.parse().unwrap(),
             "prune" => cfg.prune = v.parse().unwrap(),
             "pfrac" => cfg.prune_frac = v.parse().unwrap(),
+            "diag_smart" => cfg.diag_smart = v == "1",
             other => panic!("unknown search option {other}"),
         }
     }

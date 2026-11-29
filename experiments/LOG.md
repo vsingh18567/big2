@@ -135,3 +135,35 @@ Init ppo_a it160 (smart 0.486 / greedy 0.620 / random —).
 | 0.1 (eps 0.1) | 0.641 → 0.629 | 0.486 | 0.635 | 0.859 |
 → Marginal (+0.5 smart, +2.5 greedy; borderline vs CI ±2.2). Much less than the diverse-pool PPO fine-tune at a fraction
 of the cost. Parked; candidate for a large overnight run on the final net.
+| 1024 worlds, roll256 | 0.566 [0.532, 0.600] | 895 |
+→ Diminishing returns past ~256–512 worlds (0.549 → 0.556 → 0.566/0.581, all within ±3.5%). PIMC with our policy as
+the opponent model saturates; the network quality is the remaining lever.
+- Batched inference now uses sgemm for the u8 input layers too (sparse axpy was the hotspot): ~2x faster rollouts.
+  Time mode: ~5300 worlds per decision in 500 ms on 8 threads (under load). VECLIB_MAXIMUM_THREADS makes no difference.
+
+### PPO status (19:30)
+- ppo_g it19: smart **0.518** / greedy **0.672** / random 0.852 (best). ppo_e it79 0.498 / 0.666; ppo_f it39 0.503 / 0.657.
+- ppo_f stopped (dominated by ppo_g). New: ppo_h = ppo_g recipe from ppo_g it20 with loser penalty 0.1.
+| 2048 worlds, roll256 | 0.569 [0.534, 0.603] | 1156 |
+→ Saturated at ≈0.57 for this net (1024 → 2048 no change).
+
+### S4 search outcome weight lw (root a140, roll256, 256 worlds, vs smart 200 deals)
+| lw (loser outcome = -lw*cards/13) | win | avg reward |
+|---|---:|---:|
+| 0.5 | 0.556 | — |
+| 0.2 | 0.568 | 0.382 |
+| 0 | **0.579** | 0.380 |
+→ Monotone toward pure win (each step within noise). Use lw=0.05 (pure win + tiny tiebreak to shed cards when lost).
+Paired (same deals, `experiments/paired.py`): lw=0 − lw=0.5 = **+0.023 ± 0.018** (significant); lw=0 − lw=0.2 = +0.011 ± 0.013.
+→ Final search uses lw=0.02.
+
+### S5 time-budget pruning (ms=250 single thread, minp 0.01, lw 0.5)
+no prune 0.545, prune z=2 0.541; paired −0.004 ± 0.017 → no effect; keep it off by default (simpler).
+Pairing on duplicate deals shrinks CIs from ±3.5 to ±1.3–1.8 points for 800 games.
+
+### D1 diagnostic: value of a perfect opponent model (NOT used by the bot)
+Rollouts where opponents play the actual `smart` heuristic (128 worlds, a140 root, roll256 for my own moves):
+**0.625** [0.591, 0.658] vs ≈0.55 with our policy as the opponent model. A correct opponent model is worth ≈+7 points
+vs this benchmark, and is also why belief weighting with our policy hurt (wrong likelihood model). Hard-coding the
+benchmark heuristic into the bot would be fitting the test rather than playing better Big 2, so it is excluded;
+online opponent modelling is the natural next step beyond this project.
