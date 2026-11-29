@@ -181,3 +181,23 @@ average better and model diverse opponents better. Testing rollout temperature n
 Rollout temperature (root g60, paired vs roll256 rtemp 1 = 0.586): roll256 rtemp 1.5 −0.005 ± 0.025, rtemp 2.0
 +0.005 ± 0.028; big g60 net as rollout policy at rtemp 1.5: −0.028 ± 0.029. → Temperature is not the explanation;
 the small a140-distilled student is simply a better rollout/opponent model than the big nets or the g60 student.
+
+### PPO status (20:15)
+ppo_g it109 0.520 / 0.690 / 0.865; ppo_h (loser penalty 0.1) it69 0.521 / 0.698 / 0.879; ppo_e it219 0.505 / 0.678 / 0.848.
+Net-only already beats all README targets (30 / 60 / 80). Net-only plateau ≈0.52 vs smart.
+
+### S7 rollout-opponent mixtures (queued 20:15)
+`mix=A|B`: per world, each opponent seat is played by a model drawn from {rollnet, A, B}; `mixonly=1`: opponents only
+from the mix list (rollnet plays my seat). roll256_a40 student (teacher ppo_a it40): net-only 0.455.
+
+### X2 expert iteration round 2 (20:16)
+Search is now ~10x cheaper (roll256 rollouts + sgemm): 256 worlds ≈ 40 ms/decision/thread. Generating 40 chunks x 4000
+games with root ppo_h it60, rollouts roll256, 256 worlds, k6, minp 0.01, lw 0; pool self 0.6 / smart 0.15 / greedy 0.1 /
+random 0.05 / a140 net 0.1; 8 threads.
+Results (root g60, 256 worlds, lw 0; paired vs rollnet roll256 = 0.586):
+- rollnet rolla40 (student of ppo_a it40): 0.593, +0.006 ± 0.026 → as good as roll256.
+- **BUG found**: first mix runs scored 0.496 / 0.505 / mixonly 0.323. Cause: in `rollout_mixed` each model group was
+  selected by the game's *current* turn while iterating models, so a game stepped in model 0's group could be picked
+  up again by model 1's group in the same pass with a stale legal list (silently corrupting the game). Fixed by
+  assigning row→model before stepping, plus a hard assert that the legal list belongs to the player to act.
+  Unmixed rollouts (all earlier results, ExIt generation) were unaffected (single group). Mix tests re-queued.

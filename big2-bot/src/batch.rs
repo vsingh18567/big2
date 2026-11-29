@@ -187,6 +187,7 @@ impl BatchRoller {
         let mut my_dec = vec![0i32; n];
         let mut active: Vec<usize> = (0..n).collect();
         self.legal.resize_with(n, Vec::new);
+        let mut legal_turn = vec![255u8; n];
         let mut need: Vec<usize> = Vec::with_capacity(n);
         let mut trunc: Vec<bool> = Vec::with_capacity(n);
         while !active.is_empty() {
@@ -206,6 +207,7 @@ impl BatchRoller {
                         g.step(self.legal[i][0]);
                         continue;
                     }
+                    legal_turn[i] = g.turn;
                     break;
                 }
                 true
@@ -225,16 +227,19 @@ impl BatchRoller {
             }
             let mut finished = Vec::new();
             let nmodels = 1 + self.extra.len();
+            // Decide every row's model before any game is stepped (stepping changes `turn`).
+            let row_model: Vec<usize> = need
+                .iter()
+                .map(|&i| if seat_model.is_empty() { 0 } else { seat_model[i][games[i].turn as usize] as usize })
+                .collect();
             for mi in 0..nmodels {
                 // Rows whose acting seat is played by model `mi`.
                 let group: Vec<(usize, bool)> = need
                     .iter()
                     .zip(&trunc)
-                    .filter(|(i, _)| {
-                        let m = if seat_model.is_empty() { 0 } else { seat_model[**i][games[**i].turn as usize] as usize };
-                        m == mi
-                    })
-                    .map(|(&i, &t)| (i, t))
+                    .zip(&row_model)
+                    .filter(|(_, m)| **m == mi)
+                    .map(|((&i, &t), _)| (i, t))
                     .collect();
                 if group.is_empty() {
                     continue;
@@ -297,6 +302,7 @@ impl BatchRoller {
                         }
                         pick
                     };
+                    assert_eq!(games[i].turn, legal_turn[i], "stale legal list in rollout");
                     games[i].step(self.legal[i][idx]);
                 }
             }

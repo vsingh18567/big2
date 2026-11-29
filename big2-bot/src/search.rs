@@ -50,6 +50,8 @@ pub struct SearchConfig {
     pub prune_frac: f64,
     /// DIAGNOSTIC ONLY: opponents in rollouts play the smart heuristic (unbatched path).
     pub diag_smart: bool,
+    /// Opponent seats use only the `mix` models (the main rollout net plays only my seat).
+    pub mix_only: bool,
 }
 
 impl Default for SearchConfig {
@@ -71,6 +73,7 @@ impl Default for SearchConfig {
             prune: 0.0,
             prune_frac: 0.3,
             diag_smart: false,
+            mix_only: false,
         }
     }
 }
@@ -293,7 +296,7 @@ fn run_worlds(
                                         let mut sm = [0u8; 4];
                                         for (p, m) in sm.iter_mut().enumerate() {
                                             if p != me {
-                                                *m = rng.below(nm) as u8;
+                                                *m = if cfg.mix_only { 1 + rng.below(nm - 1) as u8 } else { rng.below(nm) as u8 };
                                             }
                                         }
                                         for _ in 0..k {
@@ -457,6 +460,7 @@ pub fn parse_search_config(s: &str) -> (SearchConfig, String, Option<String>, Ve
             "prune" => cfg.prune = v.parse().unwrap(),
             "pfrac" => cfg.prune_frac = v.parse().unwrap(),
             "diag_smart" => cfg.diag_smart = v == "1",
+            "mixonly" => cfg.mix_only = v == "1",
             other => panic!("unknown search option {other}"),
         }
     }
