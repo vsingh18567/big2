@@ -439,3 +439,10 @@ tempering (`bbeta<0` = choose the largest beta ≤ 1 with ESS ≥ |bbeta|·pool;
   ~+2–4). Cost: ~4x per decision at 256 worlds (likelihood of the whole history for 8x256 candidate deals);
   now multi-threaded in time mode. Next: check vs smart with the opponent model (gs5), then adopt.
 - ppo_w (4x1024) in-training eval flat through it159: vs 3x s200 0.250–0.261, vs 3x k200 0.254–0.262, smart ~0.56.
+- gs5 vs 3x smart (shipped search config: roll256 + opponent model + selection + tprior, 256 worlds; 400 deals seed 5):
+  | variant | win | paired Δ | ms/dec |
+  |---|---:|---:|---:|
+  | shipped (no belief) | 0.629 | ref | 138 |
+  | + belief=8 bbeta=−0.25 (likelihood under the learned opponent model) | **0.655** | **+0.026 ± 0.018** | 392 |
+  | select=512 + bsel=1 (per-opponent selected model) bbeta=−0.25 | 0.636 | +0.007 ± 0.018 | 231 |
+  With working tempering, belief weighting helps vs the heuristic too (previously always negative).
