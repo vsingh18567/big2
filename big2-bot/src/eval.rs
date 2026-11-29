@@ -19,6 +19,8 @@ pub struct EvalResult {
     pub seat_wins: [u64; 4],
     pub bot_decisions: u64,
     pub bot_time_s: f64,
+    /// Per-game (job index, seat, win, reward) records.
+    pub records: Vec<(u32, u8, u8, f32)>,
 }
 
 impl EvalResult {
@@ -45,6 +47,7 @@ impl EvalResult {
         }
         self.bot_decisions += o.bot_decisions;
         self.bot_time_s += o.bot_time_s;
+        self.records.extend_from_slice(&o.records);
     }
     pub fn json(&self, bot: &str, opp: &str) -> String {
         let (lo, hi) = self.ci95();
@@ -96,6 +99,7 @@ pub fn play_one(game: Game, bot_seat: usize, bot: &mut dyn Agent, opps: &mut [Bo
         g.step(mv);
     }
     let r = g.rewards();
+    res.records.push((u32::MAX, bot_seat as u8, (g.winner as usize == bot_seat) as u8, r[bot_seat]));
     res.games += 1;
     res.reward_sum += r[bot_seat] as f64;
     res.seat_games[bot_seat] += 1;
@@ -138,6 +142,7 @@ pub fn evaluate(bot_spec: &str, opp_spec: &str, cfg: &EvalConfig, cache: &ModelC
                                 let g = Game::from_reference_seed(python_deal_seed(cfg.seed, i as u64));
                                 let mut rng = Rng::new(cfg.seed ^ (i as u64).wrapping_mul(0x2545_f491_4f6c_dd1d));
                                 play_one(g, sched[i], bot.as_mut(), &mut opps, &mut rng, &mut res);
+                                res.records.last_mut().unwrap().0 = i as u32;
                             }
                             None => {
                                 let mut drng = Rng::new(cfg.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (i as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9));
@@ -145,6 +150,7 @@ pub fn evaluate(bot_spec: &str, opp_spec: &str, cfg: &EvalConfig, cache: &ModelC
                                 for seat in 0..4 {
                                     let mut rng = Rng::new(drng.next_u64() ^ seat as u64);
                                     play_one(g, seat, bot.as_mut(), &mut opps, &mut rng, &mut res);
+                                    res.records.last_mut().unwrap().0 = i as u32;
                                 }
                             }
                         }

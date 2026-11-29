@@ -82,3 +82,38 @@ search Q. `distill.py`: CE toward softmax(Q/tau) + value MSE toward mix of outco
 
 ### E4 ppo_d — bigger net (18:42)
 4x1024 tower, joint 512, head 256; otherwise ppo_a. ~5x inference cost; iteration ~60 s under load (vs ~8–20 s).
+
+### S2 search variants (a40, vs 3x smart, 200 duplicate deals = 800 games; uniform-world baseline 0.549)
+| variant | win | ms/dec |
+|---|---:|---:|
+| 512 worlds k6 | **0.581** [0.547, 0.615] | 1437 |
+| belief=4 bbeta=1 (importance-resampled worlds by policy likelihood of history) | 0.464 | 672 |
+| belief=4 bbeta=0.5 | 0.513 | 808 |
+→ Belief weighting with our own policy as the opponent model *hurts* vs smart (deterministic, unlike our policy):
+weights collapse onto few worlds (low ESS) and the model is wrong. Dropped.
+- Distilled 2x256 rollout net (roll256, teacher it140 0.48): net-only 0.463 vs smart.
+| depth=1 (value-head truncation at my 2nd future decision) | 0.501 | 131 |
+| depth=3 | 0.553 | 292 |
+→ Value-head truncation loses at depth 1 and saves little at depth 3: keep full rollouts.
+
+### PPO status (19:00)
+- ppo_a it189: smart 0.487 / greedy 0.616 / random 0.829 — plateau since ~it100; random slowly dropping (narrowing).
+- ppo_c (privileged critic) it69 0.470 = ppo_a it69 0.470; critic EV 0.43 ≈ actor EV → returns dominated by future-play
+  noise, not hidden cards. No benefit so far.
+- ppo_d (4x1024) it29 0.449 vs ppo_a it29 0.468, 2x slower per iteration → stopped.
+- 3 concurrent learners slow every iteration to ~30 s (GPU 3-way share + CPU load from search evals/generation).
+
+### E5 ppo_e — diverse pool fine-tune from ppo_a it180 (19:02)
+pool self 0.6 / smart 0.1 / greedy 0.05 / random 0.05 / past 0.2, entropy 0.02.
+| k=10 | 0.548 | 558 |
+| k=3 | 0.551 | 225 |
+→ k (number of top-prior candidates searched) 3/6/10 all equal within noise.
+
+### S3 rollout net (root a140 = ppo_a it140; vs smart, 200 deals)
+| config | win | ms/dec |
+|---|---:|---:|
+| 128 worlds, rollouts with a140 (3x512) | 0.551 | 438 |
+| 128 worlds, rollouts with roll256 (2x256 distilled) | 0.548 | 129 |
+| 256 worlds, roll256 | 0.556 | 297 |
+→ Distilled rollout net ≈ same strength per world at ~3x the speed. (a140 vs a40 as root: 0.551 vs 0.549 — a slightly
+stronger net adds little; worlds matter more.)
