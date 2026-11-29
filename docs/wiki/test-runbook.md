@@ -20,6 +20,19 @@ uv run pytest big2
 
 The Rust tests cover the action catalog, legal move generation, rules, observation encoding (including public history), and vectorized stepping. Python tests cover the benchmark adapter, legal heuristic choices, reproducible evaluation, mocked LLM games, and the existing Python simulator and game API.
 
+## Bot tests and evaluation
+
+```sh
+cargo test --manifest-path big2-bot/Cargo.toml        # engine/history equivalence vs the reference engine
+uv pip install -e ./big2-bot && .venv/bin/python -m pytest big2/bot/tests   # harness adapter parity
+.venv/bin/python -m big2.bot.harness --spec fast --opponent smart --games 1000
+big2-bot/target/release/eval --bot net:models/policy.bin --opp smart,greedy,random --deals 1000
+experiments/final_eval.sh                             # full held-out evaluation (~3 h, needs the whole machine)
+```
+
+The Rust `eval` plays each deal four times with the bot in every seat (duplicate format); `--dump` writes per-game
+results so two bots on the same deals can be compared with `experiments/paired.py`.
+
 ## Fixed-opponent benchmark
 
 ```sh

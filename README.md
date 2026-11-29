@@ -24,10 +24,40 @@ The Rust simulator is the source of truth for the game. The architecture of the 
 
 Aim to reach all three targets on held-out, seat-balanced evaluations. These are initial milestones, not ceilings: continue improving against stronger strategies and other versions of the bot.
 
+## Current bot
+
+Two configurations of one system (details: [docs/wiki/bot.md](docs/wiki/bot.md); full experiment history:
+[experiments/LOG.md](experiments/LOG.md)):
+
+- **`fast`** — a policy/value network (`models/policy.bin`) trained by self-play PPO against a pool of itself, past
+  snapshots and the fixed heuristics. ~0.1 ms per move.
+- **`best`** — determinized rollout search guided by that network (~1 s per move on all cores): sample deals of the
+  unseen cards consistent with public information, play each candidate out with a fast rollout policy
+  (`models/rollout.bin`), and choose the move with the highest win rate. Opponents in rollouts are played either by
+  our own policy or by a learned, style-conditioned opponent model (`models/opponent.bin`), chosen per opponent by
+  Bayesian model selection on their observed public actions (with a prior carried across games at the same table).
+
+Both use only public information plus the bot's own hand and always choose from the legal candidate list.
+
+### Held-out results
+
+FINAL_RESULTS_TABLE
+
+```sh
+cargo build --release --manifest-path big2-bot/Cargo.toml
+uv pip install -e ./big2-bot
+.venv/bin/python -m big2.bot.harness --spec fast --opponent smart --games 1000
+.venv/bin/python -m big2.bot.harness --spec best --opponent smart --games 200
+```
+
 ## What is already available
 
 | Location | Purpose |
 | --- | --- |
+| [big2-bot/](docs/wiki/bot.md) | The bot: fast engine, features, CPU network inference, search, self-play and eval tools, Python binding. |
+| [big2/bot/](big2/bot/) | PyTorch training (PPO, distillation, behaviour cloning) and the official-harness adapter. |
+| [models/](models/) | Final trained weights. |
+| [experiments/](experiments/LOG.md) | Experiment log, eval scripts and per-game dumps. |
 | [big2-rust/](big2-rust/README.md) | Rust rules engine, action catalog, single and vectorized games, public observations, rewards, tests, and Python binding. |
 | [big2/benchmarks/](big2/benchmarks/) | Fixed opponents, a NumPy adapter, and a model-independent evaluation harness. |
 | [big2/llm_evals/](big2/llm_evals/) | Optional LLM player evaluation using public state and legal choices, no local model checkpoint required. |
@@ -47,8 +77,9 @@ The original Python greedy and smart strategies are also retained; their heurist
 Install Python dependencies and build the Rust binding into the project environment:
 
 ```sh
-uv sync
+uv sync                 # add --extra train to train networks (PyTorch)
 uv pip install -e ./big2-rust
+uv pip install -e ./big2-bot   # rerun after changing Rust code in big2-bot
 ```
 
 Run the simulator and evaluation tests:
