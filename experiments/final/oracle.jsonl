@@ -1,0 +1,3 @@
+{"opponent": "greedy", "games": 8000, "oracle_wins": 7573, "losses": 427, "unknown": 0, "win_rate_lower": 0.9466, "win_rate_upper": 0.9466, "nodes_per_game": 4261, "seconds": 17.3}
+{"opponent": "random", "games": 8000, "oracle_wins": 7976, "losses": 24, "unknown": 0, "win_rate_lower": 0.9970, "win_rate_upper": 0.9970, "nodes_per_game": 84, "seconds": 0.8}
+{"opponent": "smart", "games": 8000, "oracle_wins": 7125, "losses": 875, "unknown": 0, "win_rate_lower": 0.8906, "win_rate_upper": 0.8906, "nodes_per_game": 2152, "seconds": 12.4}
