@@ -1,0 +1,2 @@
+{"total_cap": 52.0, "opponent": "smart", "concurrent_runs": 1,
+ "runs": [{"name": "haiku55_high", "kind": "chat", "model": "anthropic/claude-haiku-5.5", "effort": "high", "games": 400, "cap": 1.5, "workers": 12}]}

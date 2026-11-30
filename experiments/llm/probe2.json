@@ -1,0 +1,6 @@
+{"total_cap": 1.0, "opponent": "fast", "concurrent_runs": 3,
+ "runs": [
+  {"name": "sol62_low", "kind": "chat", "model": "openai/gpt-6.2-sol", "effort": "low", "games": 4, "cap": 0.5},
+  {"name": "haiku55_high", "kind": "chat", "model": "anthropic/claude-haiku-5.5", "effort": "high", "games": 4, "cap": 0.2},
+  {"name": "jev114", "kind": "decision", "model": "typesafe/jev-1.14", "games": 4, "cap": 0.1}
+ ]}

@@ -1,0 +1,6 @@
+{"total_cap": 59.0, "opponent": "fast", "concurrent_runs": 3,
+ "runs": [
+  {"name": "neon_medium", "kind": "chat", "model": "google/gemini-4-neon", "effort": "medium", "games": 4, "cap": 2.0, "workers": 4},
+  {"name": "sol62_medium", "kind": "chat", "model": "openai/gpt-6.2-sol", "effort": "medium", "games": 4, "cap": 2.0, "workers": 4},
+  {"name": "opus55_medium", "kind": "chat", "model": "anthropic/claude-opus-5.5", "effort": "medium", "games": 4, "cap": 2.0, "workers": 4}
+ ]}

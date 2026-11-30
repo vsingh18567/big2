@@ -130,6 +130,60 @@ impl PyPolicy {
     }
 }
 
+/// Offline move judge for post-game analysis.
+#[pyclass(name = "Judge", unsendable)]
+pub struct PyJudge {
+    roll: Arc<Model>,
+    prior: NetEval,
+    cfg: crate::search::SearchConfig,
+    worlds: usize,
+    topk: usize,
+}
+
+#[pymethods]
+impl PyJudge {
+    /// `opponent`: "smart" (rollout opponents play the smart heuristic) or "net" (they play the rollout net).
+    #[new]
+    #[pyo3(signature = (rollnet, prior_net, opponent, worlds = 256, topk = 12, threads = 1))]
+    fn new(rollnet: &str, prior_net: &str, opponent: &str, worlds: usize, topk: usize, threads: usize) -> Self {
+        let mut cfg = crate::search::SearchConfig { lw: 0.0, threads, ..Default::default() };
+        if opponent == "smart" {
+            cfg.diag = 1;
+            cfg.batch = 0;
+        } else {
+            cfg.batch = 64;
+        }
+        PyJudge { roll: Arc::new(Model::load(rollnet)), prior: NetEval::new(Arc::new(Model::load(prior_net))), cfg, worlds, topk }
+    }
+
+    /// Rebuild the position after `history` in deal `seed`; evaluate the policy's top-k moves plus `extra`.
+    /// Returns [(move_id, prior_probability, win_probability)].
+    fn evaluate(&mut self, py: Python<'_>, seed: u64, history: Vec<(u8, u32)>, extra: Vec<u32>, judge_seed: u64) -> Vec<(u32, f32, f32)> {
+        let mut rng = Rng::new(seed);
+        let mut g = Game::random_deal(&mut rng);
+        for (_, mv) in &history {
+            g.step(*mv);
+        }
+        let mut legal = Vec::new();
+        g.legal_moves(&mut legal);
+        let info = g.info();
+        self.prior.run(&info, &legal);
+        self.prior.softmax(1.0);
+        let probs = self.prior.probs.clone();
+        let mut order: Vec<usize> = (0..legal.len()).collect();
+        order.sort_by(|&a, &b| probs[b].partial_cmp(&probs[a]).unwrap());
+        let mut cands: Vec<u32> = order.iter().take(self.topk).map(|&i| legal[i]).collect();
+        for m in extra {
+            if legal.contains(&m) && !cands.contains(&m) {
+                cands.push(m);
+            }
+        }
+        let (roll, cfg, worlds) = (self.roll.clone(), self.cfg.clone(), self.worlds);
+        let q = py.detach(|| crate::search::judge_q(&roll, &cfg, &info, &cands, worlds, judge_seed));
+        cands.iter().zip(q).map(|(&m, v)| (m, probs[legal.iter().position(|&x| x == m).unwrap()], v)).collect()
+    }
+}
+
 /// Card mask (bit = 4*rank + suit) and kind of a move id.
 #[pyfunction]
 fn move_info(mv: u32) -> (u64, u8) {
@@ -148,6 +202,7 @@ pub fn big2_bot(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBot>()?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyPolicy>()?;
+    m.add_class::<PyJudge>()?;
     m.add_function(wrap_pyfunction!(move_info, m)?)?;
     m.add_function(wrap_pyfunction!(move_for_mask, m)?)?;
     Ok(())

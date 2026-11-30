@@ -1,0 +1,16 @@
+{"total_cap": 5.0, "opponent": "fast",
+ "runs": [
+  {"name": "haiku55_none", "kind": "chat", "model": "anthropic/claude-haiku-5.5", "effort": "none", "games": 4, "cap": 1.0},
+  {"name": "haiku55_low", "kind": "chat", "model": "anthropic/claude-haiku-5.5", "effort": "low", "games": 4, "cap": 1.0},
+  {"name": "luna_none", "kind": "chat", "model": "openai/gpt-6-luna", "effort": "none", "games": 4, "cap": 1.0},
+  {"name": "luna_low", "kind": "chat", "model": "openai/gpt-6-luna", "effort": "low", "games": 4, "cap": 1.0},
+  {"name": "luna_high", "kind": "chat", "model": "openai/gpt-6-luna", "effort": "high", "games": 4, "cap": 1.0},
+  {"name": "deepseek41flash_high", "kind": "chat", "model": "deepseek/deepseek-v4.1-flash", "effort": "high", "games": 4, "cap": 1.0},
+  {"name": "sol62_low", "kind": "chat", "model": "openai/gpt-6.2-sol", "effort": "low", "games": 4, "cap": 1.5},
+  {"name": "neon_low", "kind": "chat", "model": "google/gemini-4-neon", "effort": "low", "games": 4, "cap": 1.5},
+  {"name": "opus55_low", "kind": "chat", "model": "anthropic/claude-opus-5.5", "effort": "low", "games": 4, "cap": 1.5},
+  {"name": "jev114", "kind": "decision", "model": "typesafe/jev-1.14", "games": 4, "cap": 0.5},
+  {"name": "pplx_decider13", "kind": "decision", "model": "perplexity/pplx-decider-v1.3:free", "games": 4, "cap": 0.5},
+  {"name": "luna_decisions", "kind": "decision", "model": "openai/gpt-6-luna-decisions", "games": 4, "cap": 0.5},
+  {"name": "gemini_decision1", "kind": "decision", "model": "google/gemini-decision-1", "games": 4, "cap": 0.5}
+ ]}

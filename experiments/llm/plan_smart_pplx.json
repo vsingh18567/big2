@@ -1,0 +1,2 @@
+{"total_cap": 59.0, "opponent": "smart", "concurrent_runs": 1,
+ "runs": [{"name": "pplx_decider13", "kind": "decision", "model": "perplexity/pplx-decider-v1.3:free", "games": 400, "cap": 0.5, "workers": 3}]}

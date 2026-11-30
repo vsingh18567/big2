@@ -1,0 +1,2 @@
+{"total_cap": 4.0, "opponent": "fast",
+ "runs": [{"name": "haiku55_high", "kind": "chat", "model": "anthropic/claude-haiku-5.5", "effort": "high", "games": 52, "cap": 4.0}]}

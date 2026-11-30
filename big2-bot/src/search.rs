@@ -665,3 +665,20 @@ pub fn build_search_agent(parts: &[&str], cache: &mut ModelCache, spec: &str) ->
     }
     SearchAgent { root: NetEval::new(model), roll_model, opp_models, last_choice: [0; 4], has_selfnet, table_rate: 0.0, table_seen: false, game_rates_sum: 0.0, game_rates_n: 0, last_hist_len: 0, cfg, label: spec.to_string(), last_stats: Vec::new() }
 }
+
+/// Offline judge: mean rollout outcome of each candidate over `n` uniform worlds consistent with `info`
+/// (win = 1; a loss scores -cfg.lw * cards / 13, so lw = 0 gives a win probability). Opponents in the
+/// rollouts play the rollout net, or the smart heuristic when `cfg.diag == 1` (unbatched path, `cfg.batch = 0`).
+pub fn judge_q(roll_model: &Arc<Model>, cfg: &SearchConfig, info: &Info, cands: &[u32], n: usize, seed: u64) -> Vec<f32> {
+    let mut rng = Rng::new(seed);
+    let worlds: Vec<[u64; 4]> = (0..n).map(|_| sample_world(info, &mut rng)).collect();
+    let seeds: Vec<u64> = (0..cfg.threads.max(1)).map(|_| rng.next_u64()).collect();
+    let rows = run_worlds(roll_model, &[], None, cfg, info, cands, &WorldSource::Fixed(&worlds), &seeds);
+    let mut sums = vec![0f64; cands.len()];
+    for r in &rows {
+        for (c, v) in r.iter().enumerate() {
+            sums[c] += *v as f64;
+        }
+    }
+    sums.iter().map(|s| (s / rows.len().max(1) as f64) as f32).collect()
+}
