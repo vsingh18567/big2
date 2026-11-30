@@ -503,3 +503,21 @@ search +1.3 (belief, pooled paired tests), and best vs 3x its own net 0.288 vs 0
   w300 root): belief 0.929 vs no belief 0.934 (−0.005 ± 0.015). Pooled with gs6: −0.005 ± 0.012 → belief weighting
   is neutral vs random; at fixed budget `best` scores ≈ 0.93 vs random, so the 0.897 harness number (300 games) is
   mostly sampling noise.
+
+## Phase 3: follow-ups (2026-11-29 evening → 11-30)
+- **Held-out re-run.** A queued copy of `final_eval2.sh` (from the stuck 05:45 chain) started on its own at 19:27
+  and ran to 22:33 with more games: `best` vs smart **0.629** [0.599, 0.658] (1000), greedy **0.824** [0.788, 0.855]
+  (500), random **0.946** [0.923, 0.963] (500), vs 3x `fast` **0.293** [0.258, 0.331] (600). All agree with the
+  first v2 run (0.637 / 0.810 / 0.897 / 0.288) within noise; random's 0.897 was indeed sampling noise. `fast`
+  reproduced its numbers exactly (deterministic). Caveat: the smart and greedy parts ran while a 12-process LLM
+  judge competed for CPU, which can only have weakened the time-budgeted search. These larger runs are now the
+  headline numbers (`experiments/final_v2/`).
+- **LLM ladder** (`experiments/llm/README.md`): one LLM seat vs 3x our net. Best: Gemini 4 Neon medium 0.207 (150),
+  GPT-6.2 Sol medium 0.185 (200), Neon low 0.185; smart_v2 0.152; small models ≈ greedy. Per-move regret from our
+  search judge: Sol/Neon medium 2.8–3.0 points per decision vs smart_v2 3.1 and our net 1.8.
+- **Medium-effort extension** (2026-11-30, $18.35): Sol medium 80 → 200 games, Neon and Opus medium 80 → 150.
+  Sol low → medium regret 3.30 → 2.83 (2.2 SE, real); Neon 3.35 → 2.96 (1.5 SE); Opus 3.65 → 3.88 (no gain; the
+  earlier "medium worse than low" on 80 games was noise).
+- **Write-ups**: `experiments/paper/index.html` (short paper: method, results, ablations, LLMs) and
+  `experiments/llm/results/pareto.csv` (cost / latency / regret frontier data). Both are also published as private
+  claude.ai artifacts.

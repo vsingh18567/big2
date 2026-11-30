@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Big 2 Bot Paper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE  work: a short research paper, calm and exact, written for an undergrad with a few ML classes
+   IDEA   a journal preprint reset for the screen: one reading column, figures that break out wide, notes in the margin
+   PICTURE Figure 1, a ladder of win rates from the repo's old bot up to the ceilings, opens the paper beside the abstract
+   COLOUR white paper, near-black ink, ultramarine for our bot, a warm orange for the LLMs, cool greys for everything else
+   TYPE   Spectral 500 for titles and figure numbers, Inter for text and charts
+   LAYOUT title and abstract across the top, Figure 1 under it; then numbered sections in a 680px column with wide figures */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--muted:light-dark(#5b5f6b,#a4a7b6);
+--rule:light-dark(#e3e5ea,#262838);--panel:light-dark(#f5f6f9,#151726);--us:light-dark(#1d2bd8,#7b86ff);
+--us-soft:light-dark(#dfe2fc,#262b66);--llm:light-dark(#d9480f,#ff8a4c);--grey:light-dark(#a9adb8,#5d6072);--grey-2:light-dark(#d4d7de,#3a3d50)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1040px;margin:0 auto;padding:clamp(28px,5vw,64px) max(5vw,16px) 64px}
+h1,h2,h3,.fig-n,.big{font-family:Spectral,Georgia,serif}
+h1{font-weight:500;font-size:clamp(32px,5vw,50px);line-height:1.06;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:28ch}
+.by{color:var(--muted);font-size:14px;margin:0 0 32px}
+h2{font-weight:500;font-size:28px;line-height:1.15;letter-spacing:-.01em;margin:56px 0 12px;text-wrap:balance}
+h2 .n{color:var(--us);margin-right:.4em}
+h3{font-weight:500;font-size:21px;margin:32px 0 6px}
+p{margin:0 0 14px}
+.col{max-width:680px}
+.top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:40px;align-items:start}
+.abstract{font-size:16.5px}
+.abstract b{font-weight:600}
+.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:22px}
+.key{border-top:2px solid var(--ink);padding-top:8px}
+.key .big{font-size:clamp(30px,4vw,40px);line-height:1;font-weight:500}
+.key.us .big{color:var(--us)}
+.key.llm .big{color:var(--llm)}
+.key span{display:block;font-size:13px;color:var(--muted);margin-top:6px;line-height:1.35}
+figure{margin:28px 0}
+figcaption{font-size:14px;color:var(--muted);margin-top:12px;line-height:1.5;max-width:680px}
+.fig-n{color:var(--ink);font-weight:600;margin-right:.35em}
+.with-note{display:grid;grid-template-columns:minmax(0,680px) minmax(0,1fr);gap:40px}
+aside{font-size:14px;color:var(--muted);border-left:2px solid var(--us);padding-left:14px;align-self:start;margin-top:4px}
+aside b{color:var(--ink);font-weight:600}
+/* bar rows */
+.rows{display:grid;gap:7px}
+.row{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 3.6em;gap:12px;align-items:center;font-size:14px}
+.row .lab{text-align:right;line-height:1.25}
+.row .lab small{display:block;color:var(--muted);font-size:13px}
+.row .track{height:14px;position:relative}
+.row .bar{height:100%;border-radius:0 4px 4px 0;background:var(--grey)}
+.row .bar.us{background:var(--us)}
+.row .bar.llm{background:var(--llm)}
+.row .bar.ceil{background:repeating-linear-gradient(135deg,var(--grey-2) 0 5px,transparent 5px 9px);border:1px solid var(--grey)}
+.row .val{font-variant-numeric:tabular-nums;white-space:nowrap}
+.row.gap{margin-top:8px}
+.par{position:absolute;top:-5px;bottom:-5px;border-left:1px dashed var(--muted)}
+.axis-note{font-size:13px;color:var(--muted);margin:0 0 10px}
+/* diagrams */
+.dia{background:var(--panel);border-radius:14px;padding:clamp(18px,3vw,32px)}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) 28px minmax(0,1fr) 28px minmax(0,1fr);align-items:center;gap:6px}
+.arrow{color:var(--muted);text-align:center;font-size:20px}
+.step{text-align:center}
+.step .t{font-weight:600;font-size:14.5px;margin-top:10px;line-height:1.3}
+.step .s{font-size:13px;color:var(--muted);line-height:1.35}
+.pic{height:96px;display:flex;align-items:center;justify-content:center}
+.pic svg{width:100%;max-width:150px;height:96px;overflow:visible}
+.net{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1.1fr) 28px minmax(0,1.3fr);align-items:center;gap:6px}
+.blk{background:var(--bg);border:1px solid var(--rule);border-radius:10px;padding:12px 14px;font-size:14px}
+.blk b{display:block;font-weight:600}
+.blk span{color:var(--muted);font-size:13px}
+.tower{display:grid;gap:5px}
+.tower i{display:block;height:16px;border-radius:4px;background:var(--us)}
+.tower i:nth-child(2){opacity:.85}.tower i:nth-child(3){opacity:.7}.tower i:nth-child(4){opacity:.55}
+.heads{display:grid;gap:10px}
+.mv{display:grid;grid-template-columns:auto minmax(0,1fr) 3em;gap:8px;align-items:center;font-size:13px;margin-top:6px}
+.mv .p{height:8px;border-radius:0 3px 3px 0;background:var(--us)}
+.mv .c{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
+.cards{display:inline-flex;gap:2px}
+.cards em{font-style:normal;display:inline-block;width:18px;height:24px;border:1px solid var(--rule);border-radius:3px;background:var(--bg);font-size:11px;line-height:22px;text-align:center}
+.cards em.r{color:#d12b2b}
+.loop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:stretch}
+.pool{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chip{flex:none;font-size:13px;border:1px solid var(--rule);background:var(--bg);border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip b{font-weight:600}
+/* line chart */
+.fig{position:relative;height:clamp(260px,38vw,340px)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fig text{font:13px Inter,system-ui,sans-serif;fill:var(--muted)}
+.fig .lbl{fill:var(--ink)}
+/* ideas dot chart */
+.ideas{display:grid;gap:4px}
+.idea{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) 3.6em;gap:12px;align-items:center;font-size:14px;padding:3px 0}
+.idea .lab{text-align:right;line-height:1.25}
+.idea .lab small{display:block;color:var(--muted);font-size:13px}
+.idea .track{position:relative;height:18px}
+.idea .zero{position:absolute;top:-4px;bottom:-4px;border-left:1px solid var(--muted)}
+.idea .dot{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--grey);box-shadow:0 0 0 2px var(--bg)}
+.idea .dot.kept{background:var(--us)}
+.idea .stem{position:absolute;top:50%;height:2px;margin-top:-1px;background:var(--grey-2)}
+.idea .val{font-variant-numeric:tabular-nums;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--muted);margin:0 0 12px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+/* tables */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font-weight:600;font-size:13px;color:var(--muted)}
+td{font-variant-numeric:tabular-nums}
+tr.us td{color:var(--us);font-weight:600}
+ul{padding-left:1.2em;margin:0 0 14px}
+li{margin-bottom:6px}
+a{color:var(--us)}
+.foot{margin-top:64px;padding-top:16px;border-top:1px solid var(--rule);font-size:13px;color:var(--muted)}
+code{font-size:13px;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+@media(max-width:900px){.top,.with-note{grid-template-columns:minmax(0,1fr)}aside{margin-top:0}}
+@media(max-width:720px){
+ .flow,.net{grid-template-columns:minmax(0,1fr)}
+ .arrow{transform:rotate(90deg);height:22px}
+ .loop{grid-template-columns:minmax(0,1fr)}
+ .row,.idea{grid-template-columns:minmax(0,8.5em) minmax(0,1fr) 3.4em;gap:8px;font-size:13px}
+ .keys{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+
+<h1>Teaching a bot to play Big 2: self-play, search, and a model of the other players</h1>
+<p class="by">Experiment report from a 19-hour autonomous run on one laptop · November 2026</p>
+
+<div class="top">
+  <div class="abstract">
+    <p><b>Abstract.</b> Big 2 is a four-player card game in which you cannot see anyone else's hand. We built a bot for it from scratch. A neural network trained only by playing games wins <b>57%</b> of games against three copies of the strongest hand-written bot in the repo (an even share would be 25%); the repo's previous best won 45%. Letting the bot think for about a second per move, by simulating how the rest of the game might go, raises this to <b>63%</b>, about a point below a bot that is handed the opponents' exact code. The network also beats the best agent from a 2026 paper on that paper's own test. Finally, we had frontier LLMs play against our network: the best of them play about as well as a carefully tuned rule-based bot, and none matches the network.</p>
+    <div class="keys">
+      <div class="key us"><div class="big">57%</div><span>network alone vs 3 rule bots</span></div>
+      <div class="key us"><div class="big">63%</div><span>with one second of search</span></div>
+      <div class="key llm"><div class="big" id="k-llm">21%</div><span>best LLM vs 3 of our networks (25% is even)</span></div>
+    </div>
+  </div>
+  <figure style="margin:0">
+    <p class="axis-note">Win rate, one seat against three copies of the <i>smart</i> rule bot</p>
+    <div class="rows" id="fig1"></div>
+    <figcaption><span class="fig-n">Figure 1.</span>Our two bots against the repo's earlier results and two ceilings. Hatched bars are not real players: one knows the opponents' code, the other also sees every hand.</figcaption>
+  </figure>
+</div>
+
+<h2 id="game"><span class="n">1</span>The game and the test</h2>
+<div class="with-note">
+  <div>
+    <p>Each player gets 13 cards. Players take turns either beating the last play with a higher play of the same shape (a single card, a pair, a triple or a five-card poker hand) or passing. When everyone else passes, the last player to play starts a fresh round with any shape. The first player to empty their hand wins.</p>
+    <p>Two things make it hard. You can't see the other hands, so you have to reason about what they might hold. And there are four players, so there is no simple "my win is your loss" structure to exploit.</p>
+    <p>Our test is simple: one seat is our bot and the other three are copies of a fixed opponent. Every deal is played four times with our bot in each seat, which cancels out lucky hands. With equally strong players, each wins 25%.</p>
+  </div>
+  <aside><b>Three fixed opponents.</b> <i>Random</i> picks any legal move. <i>Greedy</i> always plays its lowest legal move. <i>Smart</i> is a hand-written strategy that saves high cards and plans to go out. The repo's targets were 80%, 60% and 30% against them.</aside>
+</div>
+
+<h2 id="method"><span class="n">2</span>How the bot works</h2>
+<p class="col">There are two versions of the bot. <b>Fast</b> is a neural network that picks a move in under a millisecond. <b>Best</b> uses that same network to run a search: it plays out many possible futures before each move, which takes about a second on all cores.</p>
+
+<h3>2.1 A fast simulator first</h3>
+<div class="with-note">
+  <p>Reinforcement learning needs millions of games. We rewrote the game engine in Rust and checked it move by move against the reference engine over 3,000 games. It runs about 136,000 games a second on all cores, against 226 for the old Python simulator. The final network saw about 16 million training games in total.</p>
+  <aside><b>Why it matters.</b> At the old engine's speed, just simulating 16 million games would take about 20 hours. With the network choosing every move, our self-play still ran at 2,000–5,800 games a second.</aside>
+</div>
+
+<h3>2.2 The network scores moves rather than choosing from a fixed list</h3>
+<p class="col">A Big 2 position has up to 1,695 possible moves, but only a few dozen are legal at any time. Instead of a giant output layer with one slot per possible move, the network turns the game state into a summary vector, then gives each legal move a score based on that summary and the move's own features. A softmax over those scores gives the probability of each move, so the network can never pick an illegal one.</p>
+<figure>
+  <div class="dia" role="img" aria-label="Diagram of the network: game state features go through a four-layer tower, which feeds a value head and a move scorer that ranks each legal move">
+    <div class="net">
+      <div class="blk"><b>Game state</b><span>own hand, cards seen, cards left, current play</span><div style="margin-top:8px" class="cards"><em>3</em><em class="r">7</em><em>9</em><em class="r">Q</em><em>2</em></div></div>
+      <div class="arrow">→</div>
+      <div class="blk"><b>Shared tower</b><span>4 layers × 1,024 units</span><div class="tower" style="margin-top:10px"><i></i><i></i><i></i><i></i></div></div>
+      <div class="arrow">→</div>
+      <div class="heads">
+        <div class="blk"><b>Win chance</b><span>value head, used in training</span></div>
+        <div class="blk"><b>Score each legal move</b>
+          <div class="mv"><span class="cards"><em>9</em><em class="r">9</em></span><div class="p" style="width:78%"></div><span class="c">71%</span></div>
+          <div class="mv"><span class="cards"><em class="r">Q</em><em>Q</em></span><div class="p" style="width:20%"></div><span class="c">18%</span></div>
+          <div class="mv"><span class="chip" style="padding:0 8px">pass</span><div class="p" style="width:12%"></div><span class="c">11%</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <figcaption><span class="fig-n">Figure 2.</span>The state (477 features) passes through a shared tower. Each legal move (109 features) is combined with the tower's output and scored; a softmax over the legal moves gives the policy. The cards and percentages are illustrative.</figcaption>
+</figure>
+
+<h3>2.3 Training: play a lot of games against a mix of opponents</h3>
+<div class="with-note">
+  <div>
+    <p>We trained with <b>PPO</b> (proximal policy optimisation), a standard policy-gradient method. Each round, the Rust engine plays thousands of games on all CPU cores with the current network. The learner, on the GPU, nudges the network towards moves that led to wins, and the loop repeats.</p>
+    <p>Who you practise against matters. Pure self-play learned quickly and then stalled. Mixing in past versions of itself, other trained networks and the three rule bots gave the biggest single improvement.</p>
+  </div>
+  <aside><b>The reward</b> is +1 for winning and a small penalty for cards left in hand when you lose. Shrinking that penalty, so the bot cares almost only about winning, helped a little.</aside>
+</div>
+<figure>
+  <div class="dia loop" role="img" aria-label="Training loop: self-play on CPU produces games; a PPO update on GPU produces new weights that go back to self-play">
+    <div class="blk"><b>1. Play games on the CPU</b><span>Rust engine, all cores, about 8,000 games per round</span>
+      <div class="pool"><span class="chip"><b>30–80%</b> itself</span><span class="chip"><b>10–25%</b> past versions</span><span class="chip"><b>0–20%</b> other networks</span><span class="chip"><b>10–50%</b> rule bots</span></div>
+    </div>
+    <div class="blk"><b>2. Update the network on the GPU</b><span>PPO on those games' moves and outcomes, then send the new weights back to step 1</span>
+      <div class="tower" style="margin-top:12px;max-width:220px"><i></i><i></i><i></i><i></i></div>
+    </div>
+  </div>
+  <figcaption><span class="fig-n">Figure 3.</span>The training loop. The opponent mix changed over the run; the chips show the ranges used.</figcaption>
+</figure>
+
+<p class="col"><b>Growing the network without starting over.</b> Training a bigger network from scratch was too slow, and copying a trained network into a bigger one by imitation (distillation) lost strength. Instead we widened the trained network in place: every neuron was split into two copies that share its outgoing weights, and an extra layer was added as an identity map. The bigger network starts out computing exactly the same function, then keeps training. This gave about one point of win rate against strong networks.</p>
+
+<figure>
+  <div class="fig" id="fig4"><svg role="img" aria-label="Line chart of win rate against smart rising from 42% to about 56% over 16 million training games, across four training phases"></svg></div>
+  <figcaption><span class="fig-n">Figure 4.</span>Win rate against three copies of <i>smart</i> during training, along the lineage of the final network (each point is 2,000 games, about ±2 points). The widened network's last phase is flat here, but it beat the earlier networks head to head, which this chart doesn't measure.</figcaption>
+</figure>
+
+<h3>2.4 Search: imagine the hidden cards, then play the game out</h3>
+<p class="col">At each turn the <b>best</b> bot asks: if I play this move, how often do I win? It can't see the other hands, so it imagines thousands of possible deals of the cards it hasn't seen, plays each of the network's top moves to the end of the game in each imagined deal, and picks the move that wins most often. This is called determinized or Monte Carlo search.</p>
+<figure>
+  <div class="dia" role="img" aria-label="Search in four steps: sample possible hidden hands, weight them by how well they explain the opponents' play, play out each candidate move, pick the move with the highest average win rate">
+    <div class="flow">
+      <div class="step"><div class="pic" id="p1"></div><div class="t">Deal the unseen cards many ways</div><div class="s">thousands of imagined deals</div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="pic" id="p2"></div><div class="t">Trust deals that explain what opponents did</div><div class="s">belief weighting</div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="pic" id="p3"></div><div class="t">Play each top move to the end</div><div class="s">with a small, fast network</div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="pic" id="p4"></div><div class="t">Pick the move that wins most</div><div class="s">about one second per turn</div></div>
+    </div>
+  </div>
+  <figcaption><span class="fig-n">Figure 5.</span>One search step. Moves are played out in batches, so every network call is one big matrix multiply.</figcaption>
+</figure>
+<div class="with-note">
+  <div>
+    <p><b>Three details made the search work.</b></p>
+    <ul>
+      <li><b>A smaller network for the play-outs.</b> We distilled a small 2×256 network for the simulated games. Besides being three times faster, it modelled opponents better than the big network, because its smoother, less certain choices average over more ways people might play.</li>
+      <li><b>A learned model of the other players.</b> We trained a separate network to imitate many kinds of players, given simple public statistics about how each opponent has played so far (how often they pass, how high they lead). For each opponent, the search compares how well this model and our own network explain that opponent's moves (Bayesian model selection), and uses whichever fits. Against strong players it keeps our network; against simple ones it switches.</li>
+      <li><b>Belief weighting that doesn't collapse.</b> Deals that explain the opponents' past moves well should count more. Done naively, the weights piled onto about 2 of 512 deals, which made the search worse. Softening the weights until at least a quarter of the deals still count fixed it.</li>
+    </ul>
+  </div>
+  <aside><b>A bug worth noting.</b> Belief weighting looked harmful for most of the run. The cause was weight collapse, which we only found by measuring the effective number of deals the search was using.</aside>
+</div>
+
+<h2 id="results"><span class="n">3</span>Results</h2>
+<p class="col">All final numbers use a random seed that was never used during development. Higher is better; 25% is an even share.</p>
+<div class="scroll">
+<table>
+  <thead><tr><th>Bot</th><th>vs random</th><th>vs greedy</th><th>vs smart</th><th>vs 3 of our networks</th></tr></thead>
+  <tbody>
+    <tr><td>Repo targets</td><td>80%</td><td>60%</td><td>30%</td><td></td></tr>
+    <tr><td>Previous best in the repo</td><td>85.8%</td><td>65.1%</td><td>45.1%</td><td></td></tr>
+    <tr class="us"><td>Fast (network only)</td><td>91.3%</td><td>78.9%</td><td>57.4%</td><td>25.0%</td></tr>
+    <tr class="us"><td>Best (network + search)</td><td>94.6%</td><td>82.4%</td><td>62.9%</td><td>29.3%</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="axis-note" style="margin-top:8px">Fast: 2,000 games per opponent. Best: 1,000 games against smart, 500 against greedy and random, 600 against our networks; each figure is within about ±2.5 points.</p>
+
+<figure>
+  <div class="legend"><span><i style="background:var(--grey)"></i>Patwa 2026, best agent</span><span><i style="background:var(--us-soft);border:1px solid var(--us)"></i>Our network</span><span><i style="background:var(--us)"></i>Our network + search</span></div>
+  <div class="rows" id="fig6"></div>
+  <figcaption><span class="fig-n">Figure 6.</span>On the test from Patwa (2026), a paper built on this repo's earlier code: their simulator, their version of each opponent, and win rate as player 0. Our network: 10,000 games per opponent; with search: 300.</figcaption>
+</figure>
+
+<div class="with-note">
+  <div>
+    <p><b>How close to the ceiling?</b> To see how much was left, we built two reference bots that cheat in different ways. One is told the opponents' exact code but plays by the rules otherwise. It wins 64.0% against smart and 82.7% against greedy, about where our search bot is. The other can also see every hand and wins 89.1% and 95.2%. So against these fixed opponents, the remaining gap is almost entirely hidden information. Further gains have to come from playing better in general, not from exploiting the rule bots.</p>
+    <p><b>Against strong players.</b> The fairest test is against copies of our own network. With search, our bot wins 29.3% of games against three copies of the network it searches with, 4.3 points above an even share.</p>
+  </div>
+  <aside><b>An older benchmark.</b> On Charlesworth (2018)'s measure, the average card score per game against three random players, our network scores 13.7 against about 13.3 for that paper's agent, though the rules differ slightly.</aside>
+</div>
+
+<h2 id="tried"><span class="n">4</span>What else we tried</h2>
+<p class="col">Most ideas did not help. Each was tested on the same deals with and without the change, which makes small differences measurable.</p>
+<figure>
+  <div class="legend"><span><i style="background:var(--us)"></i>Kept</span><span><i style="background:var(--grey)"></i>Dropped</span></div>
+  <div class="ideas" id="fig7"></div>
+  <figcaption><span class="fig-n">Figure 7.</span>Change in win rate from each idea, in percentage points, against the opponent named under it. Differences under about 2 points are within noise.</figcaption>
+</figure>
+<div class="col">
+  <p><b>Why expert iteration failed.</b> We tried training the network to imitate the search's choices (expert iteration, the AlphaZero recipe). Where the search was confident the network already agreed with it, and where they disagreed the search's estimates were mostly noise. There was little to learn.</p>
+</div>
+
+<h2 id="llms"><span class="n">5</span>How do frontier LLMs play?</h2>
+<p class="col">We gave LLMs the rules, the full move history and a numbered list of legal moves, and asked for a move each turn. Each played one seat against three copies of our network, with reasoning effort set where the API allows it. We also replayed every LLM decision through our search to measure how much win chance each move gave up.</p>
+<figure>
+  <div class="legend"><span><i style="background:var(--us)"></i>Our bots</span><span><i style="background:var(--llm)"></i>LLMs</span><span><i style="background:var(--grey)"></i>Rule bots</span></div>
+  <p class="axis-note">Win rate, one seat against three copies of our network; the dashed line is an even share</p>
+  <div class="rows" id="fig8"></div>
+  <figcaption><span class="fig-n">Figure 8.</span>LLMs played 150–1,000 games each, our bots and rule bots 600–1,000. With 150–200 games, an LLM's win rate is uncertain by about ±6 points.</figcaption>
+</figure>
+<div class="with-note">
+  <ul>
+    <li><b>The best LLMs play like a good rule bot.</b> Gemini 4 Neon and GPT-6.2 Sol at medium effort play a little better than our tuned rule bot, smart_v2, and below our network. Judged move by move, they give up about 2.9 points of win chance per decision, against 3.1 for smart_v2 and 1.8 for our network.</li>
+    <li><b>Small models play like greedy.</b> Haiku 5.5 and GPT-6 Luna win about 4–7%, close to greedy. They lose most when starting a round, where they tend to dump low cards instead of planning their hand.</li>
+    <li><b>More reasoning helps some models.</b> Going from low to medium effort cut Sol's per-move loss from 3.3 to 2.8 points, a clear improvement. Neon improved by a similar amount, though less certainly. Opus did not improve: 13.3% at medium against 15.0% at low, well within noise.</li>
+    <li><b>Specialised decision models were weak.</b> The best, Perplexity Decider, played at about greedy's level.</li>
+  </ul>
+  <aside><b>Cost.</b> Sol at medium effort cost about $0.03 per game and Neon at medium about $0.15. Our network runs for free on a laptop in under a millisecond per move.</aside>
+</div>
+
+<h2 id="next"><span class="n">6</span>Limitations and next steps</h2>
+<ul class="col">
+  <li>The search re-imagines the hidden cards from scratch at every move. A belief that is carried through the game (a particle filter) would need far less softening of the weights.</li>
+  <li>The widened network was still improving when its learning-rate schedule ended. Longer training is the cheapest next step.</li>
+  <li>Using search inside self-play, so the network learns from better games, was not tried at scale.</li>
+  <li>Everything ran on one laptop in 19 hours. The LLM results rest on hundreds of games, not thousands.</li>
+</ul>
+
+<p class="foot">Code and logs are on the <code>fresh-bot-architecture</code> branch. The full experiment history is in <code>experiments/LOG.md</code>, the LLM evaluation in <code>experiments/llm/README.md</code>, and the paper comparisons in <code>experiments/paper_eval/README.md</code>.</p>
+</main>
+
+<script>window.TRAIN=[[0.08,41.9],[0.16,45.5],[0.24,46.8],[0.32,46.8],[0.4,45.9],[0.48,45.4],[0.56,47.0],[0.64,46.2],[0.72,48.0],[0.8,47.9],[0.88,48.6],[0.96,49.0],[1.04,48.3],[1.12,48.3],[1.2,48.1],[1.28,48.6],[1.36,48.8],[1.44,48.1],[1.52,49.0],[1.6,49.5],[1.68,51.0],[1.76,51.6],[1.92,51.3],[2.08,51.8],[2.24,51.6],[2.4,52.0],[2.56,51.6],[2.72,52.1],[2.88,52.1],[3.04,52.0],[3.2,52.1],[3.36,52.1],[3.52,52.4],[3.68,53.0],[3.84,53.0],[4.0,52.8],[4.16,53.6],[4.32,54.1],[4.48,54.5],[4.64,53.9],[4.8,53.6],[4.96,53.9],[5.12,53.9],[5.28,53.6],[5.44,53.8],[5.6,54.4],[5.76,54.1],[5.92,54.9],[6.08,54.8],[6.24,54.5],[6.4,54.7],[6.56,54.8],[6.72,54.6],[6.88,54.9],[7.04,55.1],[7.2,54.9],[7.36,54.8],[7.52,54.9],[7.68,55.7],[7.84,55.4],[8.0,55.2],[8.16,54.8],[8.32,55.5],[8.48,55.5],[8.64,55.5],[8.8,55.6],[8.96,55.1],[9.12,55.3],[9.28,55.6],[9.44,56.0],[9.6,55.4],[9.76,55.5],[9.92,55.1],[10.08,55.8],[10.24,55.5],[10.4,56.0],[10.56,55.7],[10.72,55.8],[10.88,56.8],[11.04,57.0],[11.2,57.0],[11.36,56.8],[11.68,56.5],[12.0,55.8],[12.32,56.5],[12.64,56.0],[12.96,56.1],[13.28,55.5],[13.6,56.8],[13.92,56.5],[14.24,56.3],[14.56,55.9],[14.88,55.8],[15.2,56.0],[15.52,56.1],[15.84,56.4],[16.16,55.9]];window.LLM_ROWS=[{"l":"Our network + search","s":"","v":29.3,"c":"us"},{"l":"Our network","s":"","v":25.0,"c":"us"},{"l":"Gemini 4 Neon","s":"medium effort","v":20.7,"c":"llm"},{"l":"Gemini 4 Neon","s":"low effort","v":18.5,"c":"llm"},{"l":"GPT-6.2 Sol","s":"medium effort","v":18.5,"c":"llm"},{"l":"smart_v2","s":"tuned rule bot","v":15.2,"c":""},{"l":"Claude Opus 5.5","s":"low effort","v":15.0,"c":"llm"},{"l":"GPT-6.2 Sol","s":"low effort","v":14.2,"c":"llm"},{"l":"Claude Opus 5.5","s":"medium effort","v":13.3,"c":"llm"},{"l":"smart","s":"rule bot","v":9.0,"c":""},{"l":"GPT-6 Luna","s":"high effort","v":6.6,"c":"llm"},{"l":"Perplexity Decider","s":"decision model","v":6.1,"c":"llm"},{"l":"greedy","s":"rule bot","v":4.1,"c":""},{"l":"Claude Haiku 5.5","s":"no reasoning","v":4.1,"c":"llm"},{"l":"Jev 1.14","s":"decision model","v":1.8,"c":"llm"},{"l":"random","s":"rule bot","v":1.0,"c":""}];</script>
+<script>
+{
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const rows = (id, data, max, opts = {}) => {
+  const el = document.getElementById(id);
+  el.innerHTML = data.map((d) => {
+    const par = opts.par != null ? '<i class="par" style="left:' + (opts.par / max * 100) + '%"></i>' : '';
+    return '<div class="row' + (d.gap ? ' gap' : '') + '"><span class="lab">' + esc(d.l) + (d.s ? '<small>' + esc(d.s) + '</small>' : '') + '</span>' +
+      '<div class="track">' + par + '<div class="bar ' + (d.c || '') + '" style="width:' + (d.v / max * 100) + '%' + (d.st ? ';' + d.st : '') + '"></div></div>' +
+      '<span class="val">' + d.v.toFixed(1) + '%</span></div>';
+  }).join('');
+};
+
+rows('fig1', [
+  {l: 'Repo target', v: 30},
+  {l: 'Previous best', v: 45.1},
+  {l: 'Our network', v: 57.4, c: 'us'},
+  {l: 'Network + search', v: 62.9, c: 'us'},
+  {l: 'Knows opponents’ code', v: 64.0, c: 'ceil', gap: true},
+  {l: 'Also sees every hand', v: 89.1, c: 'ceil'},
+], 100);
+
+const soft = 'background:var(--us-soft);border:1px solid var(--us)';
+rows('fig6', [
+  {l: 'vs random', v: 90.1}, {l: '', v: 91.4, c: 'us', st: soft}, {l: '', v: 94.3, c: 'us'},
+  {l: 'vs greedy', v: 64.8, gap: true}, {l: '', v: 78.6, c: 'us', st: soft}, {l: '', v: 82.3, c: 'us'},
+  {l: 'vs smart', v: 43.5, gap: true}, {l: '', v: 52.0, c: 'us', st: soft}, {l: '', v: 60.7, c: 'us'},
+], 100);
+
+const LLM = window.LLM_ROWS || [];
+rows('fig8', LLM, 32, {par: 25});
+
+const ideas = [
+  {l: 'Search on top of the network', s: 'vs smart', v: 6.6, k: 1},
+  {l: 'Learned opponent model', s: 'vs greedy', v: 8.9, k: 1},
+  {l: 'Learned opponent model', s: 'vs smart', v: 3.5, k: 1},
+  {l: 'Mixed opponent pool in training', s: 'vs smart', v: 3.3, k: 1},
+  {l: 'Belief weighting, softened', s: 'vs smart', v: 2.6, k: 1},
+  {l: 'Belief weighting, softened', s: 'vs 3 of our networks', v: 1.3, k: 1},
+  {l: 'Widening the trained network', s: 'vs the previous network', v: 0.7, k: 1},
+  {l: '8× more imagined deals', s: 'vs smart', v: 1.3},
+  {l: 'Expert iteration', s: 'vs smart', v: -0.1},
+  {l: 'Critic that sees all hands', s: 'vs smart', v: 0.0},
+  {l: 'Averaging weights (SWA)', s: 'vs smart', v: 0.1},
+  {l: 'Bigger network from scratch', s: 'vs smart, same training time', v: -1.9},
+  {l: 'Cutting play-outs short with the value head', s: 'vs smart', v: -4.8},
+  {l: 'Belief weighting, naive', s: 'vs smart', v: -8.5},
+];
+{
+  const lo = -10, hi = 10, pos = (v) => (v - lo) / (hi - lo) * 100;
+  document.getElementById('fig7').innerHTML = ideas.map((d) => {
+    const a = Math.min(pos(0), pos(d.v)), b = Math.max(pos(0), pos(d.v));
+    return '<div class="idea"><span class="lab">' + esc(d.l) + '<small>' + esc(d.s) + '</small></span><div class="track"><i class="zero" style="left:' + pos(0) + '%"></i>' +
+      '<i class="stem" style="left:' + a + '%;width:' + (b - a) + '%"></i><i class="dot' + (d.k ? ' kept' : '') + '" style="left:' + pos(d.v) + '%"></i></div>' +
+      '<span class="val">' + (d.v > 0 ? '+' : d.v < 0 ? '−' : '') + Math.abs(d.v).toFixed(1) + '</span></div>';
+  }).join('');
+}
+
+/* search step pictures */
+{
+  const card = (x, y, r, fill, op) => '<rect x="' + x + '" y="' + y + '" width="22" height="30" rx="3" transform="rotate(' + r + ' ' + (x + 11) + ' ' + (y + 15) + ')" style="fill:' + fill + ';stroke:var(--grey);opacity:' + (op ?? 1) + '"/>';
+  let s1 = '';
+  for (let i = 0; i < 5; i++) s1 += card(40 + i * 12, 30 - i * 4, -8 + i * 4, 'var(--bg)');
+  document.getElementById('p1').innerHTML = '<svg viewBox="0 0 150 96">' + s1 + '</svg>';
+  const ws = [0.9, 0.25, 0.7, 0.1, 0.5];
+  document.getElementById('p2').innerHTML = '<svg viewBox="0 0 150 96">' + ws.map((w, i) => card(14 + i * 26, 18, 0, 'var(--us)', 0.15 + w * 0.85)).join('') +
+    ws.map((w, i) => '<rect x="' + (14 + i * 26) + '" y="' + (78 - w * 20) + '" width="22" height="' + (w * 20) + '" rx="2" style="fill:var(--grey-2)"/>').join('') + '</svg>';
+  let p3 = '';
+  for (let i = 0; i < 3; i++) {
+    const y0 = 18 + i * 30;
+    let d = 'M8,' + y0, y = y0;
+    for (let x = 22; x <= 140; x += 14) { y += ((i * 7 + x) % 3 - 1) * 5; d += ' L' + x + ',' + y; }
+    p3 += '<path d="' + d + '" style="fill:none;stroke:var(--us);stroke-width:2;opacity:' + (1 - i * 0.25) + '"/><circle cx="8" cy="' + y0 + '" r="4" style="fill:var(--us)"/>';
+  }
+  document.getElementById('p3').innerHTML = '<svg viewBox="0 0 150 96">' + p3 + '</svg>';
+  const qs = [0.38, 0.61, 0.47];
+  document.getElementById('p4').innerHTML = '<svg viewBox="0 0 150 96">' + qs.map((q, i) => '<rect x="' + (25 + i * 36) + '" y="' + (86 - q * 110) + '" width="28" height="' + (q * 110) + '" rx="3" style="fill:' + (i === 1 ? 'var(--us)' : 'var(--grey-2)') + '"/>').join('') +
+    '<line x1="15" x2="135" y1="86" y2="86" style="stroke:var(--grey)"/></svg>';
+}
+
+/* training curve */
+{
+  const P = window.TRAIN || [];
+  const PH = [['Self-play', 0, 1.44], ['Mixed opponents', 1.44, 8.16], ['Style-aware', 8.16, 11.36], ['Widened', 11.36, 16.2]];
+  const el = document.getElementById('fig4'), svg = el.querySelector('svg');
+  const draw = () => {
+    const W = el.clientWidth, H = el.clientHeight, ML = 40, MR = 12, MT = 26, MB = 30;
+    if (!W) return;
+    const narrow = W < 520;
+    const x = (v) => ML + v / 16.2 * (W - ML - MR), y = (v) => MT + (60 - v) / 20 * (H - MT - MB);
+    let g = '';
+    PH.forEach(([n, a, b], i) => {
+      g += '<rect x="' + x(a) + '" y="' + MT + '" width="' + (x(b) - x(a)) + '" height="' + (H - MT - MB) + '" style="fill:' + (i % 2 ? 'var(--panel)' : 'transparent') + '"/>';
+      if (!narrow || i !== 0) g += '<text class="lbl" x="' + (x(a) + 6) + '" y="' + (MT - 8) + '">' + esc(narrow && i === 1 ? 'Mixed' : n) + '</text>';
+    });
+    for (const t of [40, 45, 50, 55, 60]) g += '<line x1="' + ML + '" x2="' + (W - MR) + '" y1="' + y(t) + '" y2="' + y(t) + '" style="stroke:var(--rule)"/><text x="' + (ML - 8) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + t + '%</text>';
+    for (const t of narrow ? [0, 8, 16] : [0, 4, 8, 12, 16]) g += '<text x="' + x(t) + '" y="' + (H - MB + 20) + '" text-anchor="' + (t === 16 ? 'end' : t === 0 ? 'start' : 'middle') + '">' + t + (t === 16 ? 'M games' : '') + '</text>';
+    g += '<line x1="' + ML + '" x2="' + (W - MR) + '" y1="' + y(45.1) + '" y2="' + y(45.1) + '" style="stroke:var(--grey);stroke-dasharray:4 4"/>';
+    g += '<text x="' + (W - MR) + '" y="' + (y(45.1) + 16) + '" text-anchor="end">previous best 45.1%</text>';
+    g += '<path d="M' + P.map((p) => x(p[0]) + ',' + y(p[1])).join('L') + '" style="fill:none;stroke:var(--us);stroke-width:2;stroke-linejoin:round"/>';
+    const last = P[P.length - 1];
+    if (last) g += '<circle cx="' + x(last[0]) + '" cy="' + y(last[1]) + '" r="4" style="fill:var(--us)"/>';
+    svg.innerHTML = g;
+  };
+  const ro = new ResizeObserver(draw); ro.observe(el);
+}
+}
+</script>
+</body>
+</html>

@@ -52,7 +52,8 @@ Official harness = `big2.bot.harness` → `big2.benchmarks.evaluate`; 95% interv
 | previous best in this repo | 0.451 | 0.651 | 0.858 | |
 | `fast`, official harness (2000 games each) | **0.574** [0.552, 0.596] | **0.789** [0.770, 0.806] | **0.913** [0.900, 0.925] | 0.250 (by definition) |
 | `fast`, Rust duplicate eval (20000 games each) | 0.567 [0.561, 0.574] | 0.786 [0.780, 0.792] | 0.914 [0.910, 0.917] | |
-| `best`, official harness | **0.637** [0.597, 0.674] (600) | **0.810** [0.762, 0.850] (300) | **0.897** [0.857, 0.926] (300) | **0.288** [0.245, 0.334] (400, Rust) |
+| `best`, official harness | **0.629** [0.599, 0.658] (1000) | **0.824** [0.788, 0.855] (500) | **0.946** [0.923, 0.963] (500) | **0.293** [0.258, 0.331] (600, Rust) |
+| `best`, first held-out run | 0.637 [0.597, 0.674] (600) | 0.810 [0.762, 0.850] (300) | 0.897 [0.857, 0.926] (300) | 0.288 [0.245, 0.334] (400, Rust) |
 | `best-v1` (before the belief fix and the wider net), official harness | 0.618 [0.588, 0.648] (1000) | 0.826 [0.790, 0.857] (500) | 0.938 [0.913, 0.956] (500) | 0.263 vs its own net (400) |
 
 How close is this to optimal against the fixed opponents? A bot that is told the opponents' exact code (legal
@@ -61,8 +62,9 @@ information otherwise) scores 0.827 vs greedy and 0.640 vs smart; with the hands
 exploiting the heuristics. Against strong opponents, `fast` wins 0.257 [0.251, 0.263] one seat vs 3x the previous
 net (20000 games), and `best` adds about +3–4 points over the network it searches with.
 
-`best` vs random/greedy above is on 300 games and within noise of `best-v1`; the paired fixed-budget comparisons in
-the log (1200 games each) put the belief change at +2.0 ± 1.6 vs greedy and −0.5 ± 1.8 vs random.
+The first `best` row is a larger re-run of the same held-out evaluation (same bot and seed, more games); the two
+agree within noise. The paired fixed-budget comparisons in the log (1200 games each) put the belief change at
++2.0 ± 1.6 vs greedy and −0.5 ± 1.8 vs random.
 
 ```sh
 cargo build --release --manifest-path big2-bot/Cargo.toml

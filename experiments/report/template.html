@@ -85,14 +85,14 @@ footer{padding:28px max(5vw,16px);font-size:14px;color:var(--muted)}
 <body>
 <header class="band top"><div class="wrap">
   <div class="head"><div>
-  <h1>A Big 2 bot that wins 64% against three smart players</h1>
+  <h1>A Big 2 bot that wins 63% against three smart players</h1>
   <p class="lead">Built from scratch in a 19-hour autonomous run on one laptop: a Rust engine, PPO self-play, rollout search with opponent modelling. It beats the README targets, the repo's previous best and the best published agent on every opponent.</p>
   </div>
   <div class="figs">
-    <div><div class="fig-n">0.637</div><div class="fig-l">vs 3× smart · <b>target 0.30</b>, old best 0.451</div></div>
-    <div><div class="fig-n">0.810</div><div class="fig-l">vs 3× greedy · <b>target 0.60</b>, old best 0.651</div></div>
-    <div><div class="fig-n">0.897</div><div class="fig-l">vs 3× random · <b>target 0.80</b>, old best 0.858</div></div>
-    <div><div class="fig-n">0.288</div><div class="fig-l">vs 3× our own net · <b>parity 0.25</b></div></div>
+    <div><div class="fig-n">0.629</div><div class="fig-l">vs 3× smart · <b>target 0.30</b>, old best 0.451</div></div>
+    <div><div class="fig-n">0.824</div><div class="fig-l">vs 3× greedy · <b>target 0.60</b>, old best 0.651</div></div>
+    <div><div class="fig-n">0.946</div><div class="fig-l">vs 3× random · <b>target 0.80</b>, old best 0.858</div></div>
+    <div><div class="fig-n">0.293</div><div class="fig-l">vs 3× our own net · <b>parity 0.25</b></div></div>
   </div></div>
   <div class="paper">
     <h3>Every evaluation against three copies of smart, by hour of the run</h3>
@@ -143,7 +143,7 @@ footer{padding:28px max(5vw,16px);font-size:14px;color:var(--muted)}
   <div class="legend"><span><i class="sq" style="background:var(--grey);width:3px"></i>README target</span><span><i style="background:var(--grey)"></i>repo's previous best</span><span><i style="background:var(--green)"></i>our network</span><span><i style="background:var(--red)"></i>our search bot</span><span><i style="background:var(--bg);border:2.5px solid var(--ink)"></i>code-aware best response</span><span><i class="sq" style="background:var(--ink);transform:rotate(45deg)"></i>sees all hands</span></div>
   <div class="rows" id="bracket"></div>
   <div class="axisrow" id="bracketAxis"></div>
-  <p class="note">Search bot numbers are the v2 held-out finals (600 / 300 / 300 games); v1 scored 0.826 vs greedy and 0.938 vs random on 500 games each. The random bound is loose (it also knows the random draws).</p>
+  <p class="note">Search bot numbers are the larger v2 held-out re-run (1000 / 500 / 500 games); the first v2 run scored 0.637 / 0.810 / 0.897 on 600 / 300 / 300. The random bound is loose (it also knows the random draws).</p>
 </div></section>
 
 <section class="band" id="sota"><div class="wrap">
@@ -293,9 +293,9 @@ rows('vsnet', 'vsnetAxis', .2, .32, [
   { n: 'fixed belief', m: [{ v: .2812, col: R, t: 'tempered belief (seed 5)' }, { v: .3045, col: R, t: 'tempered belief (seed 6)' }], lab: .3045 },
 ], [.2, .24, .28, .32], v => v.toFixed(2))
 rows('bracket', 'bracketAxis', .3, 1, [
-  { n: 'vs smart', m: [{ v: .30, col: Y, c: 'bar', t: 'target' }, { v: .451, col: Y, t: 'previous best' }, { v: .574, col: G, t: 'network' }, { v: .637, col: R, t: 'search' }, { v: .640, col: I, c: 'ring', t: 'code-aware best response' }, { v: .891, col: I, c: 'dia', t: 'sees all hands' }], lab: .637 },
-  { n: 'vs greedy', m: [{ v: .60, col: Y, c: 'bar', t: 'target' }, { v: .651, col: Y, t: 'previous best' }, { v: .789, col: G, t: 'network' }, { v: .81, col: R, t: 'search' }, { v: .827, col: I, c: 'ring', t: 'code-aware best response' }, { v: .952, col: I, c: 'dia', t: 'sees all hands' }], lab: .81 },
-  { n: 'vs random', m: [{ v: .80, col: Y, c: 'bar', t: 'target' }, { v: .858, col: Y, t: 'previous best' }, { v: .913, col: G, t: 'network' }, { v: .897, col: R, t: 'search (300 games)' }, { v: .997, col: I, c: 'dia', t: 'sees all hands and draws (loose)' }], lab: .913 },
+  { n: 'vs smart', m: [{ v: .30, col: Y, c: 'bar', t: 'target' }, { v: .451, col: Y, t: 'previous best' }, { v: .574, col: G, t: 'network' }, { v: .629, col: R, t: 'search' }, { v: .640, col: I, c: 'ring', t: 'code-aware best response' }, { v: .891, col: I, c: 'dia', t: 'sees all hands' }], lab: .629 },
+  { n: 'vs greedy', m: [{ v: .60, col: Y, c: 'bar', t: 'target' }, { v: .651, col: Y, t: 'previous best' }, { v: .789, col: G, t: 'network' }, { v: .824, col: R, t: 'search' }, { v: .827, col: I, c: 'ring', t: 'code-aware best response' }, { v: .952, col: I, c: 'dia', t: 'sees all hands' }], lab: .824 },
+  { n: 'vs random', m: [{ v: .80, col: Y, c: 'bar', t: 'target' }, { v: .858, col: Y, t: 'previous best' }, { v: .913, col: G, t: 'network' }, { v: .946, col: R, t: 'search' }, { v: .997, col: I, c: 'dia', t: 'sees all hands and draws (loose)' }], lab: .946 },
 ], [.3, .4, .5, .6, .7, .8, .9, 1])
 rows('papers', 'papersAxis', .4, 1, [
   { n: 'vs smart', m: [{ v: .435, col: Y, t: 'Patwa 2026 best' }, { v: .520, col: G, t: 'our network' }, { v: .607, col: R, t: 'our search' }], lab: .607 },
