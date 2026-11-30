@@ -36,12 +36,12 @@ choosing among its legal candidates (`sim_eval.py`, mapping by card mask).
 | Patwa 2026 PPO β=0 (Table 1) | 85.4% (11.56) | 58.2% (4.58) | 37.1% (1.44) |
 | **our `fast` net**, their protocol (1000 games, seed 2605) | **91.4%** (13.74) | **77.7%** (9.18) | **50.1%** (3.52) |
 | our `fast` net, 10,000 games (seed 2606), ±SE | **91.4% ± 0.3** (13.82) | **78.6% ± 0.4** (9.42) | **52.0% ± 0.5** (4.17) |
-| our `best` (search, ~1 s/move), 300 games | BEST_RANDOM | BEST_GREEDY | BEST_SMART |
+| our `best` (search, ~1 s/move), 300 games | **94.3%** ± 1.3 (14.44) | **82.3%** ± 2.2 (10.29) | **60.7%** ± 2.8 (5.24) |
 | `smart_v2` (deterministic rules), 10,000 games | 82.0% (9.03) | 59.1% (4.23) | 37.6% (0.80) |
 | benchmark `smart` (this branch's), 1000 games | 73.2% (9.59) | 37.5% (2.45) | 24.6% (0.17) |
 Average score per game in parentheses. Win-rate SE at 1000 games ≈ ±1.6 points.
 
 Our network beats the paper's best agent on every opponent and both metrics (+1.3 / +13 / +8.5 points win rate at 10k
-games), with no search. Main's `smart` is harder than the benchmark `smart` (our net: 0.52 vs 0.57).
+games), with no search; with search (`best`) the margins are +4 / +18 / +17 points (300 games, wider error bars). Main's `smart` is harder than the benchmark `smart` (our net: 0.52 vs 0.57).
 
 Files: `sim_eval.py` (protocol), `patwa_1000.jsonl`, `patwa_10000.jsonl`, `patwa_best_300.jsonl`.
